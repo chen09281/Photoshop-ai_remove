@@ -1,0 +1,30 @@
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Node / PS UXP 插件构建产物
+node_modules/
+dist/
+*.ccx
+
+# macOS / Swift 构建产物
+mac-app/.build/
+mac-app/.swiftpm/
+mac-app/LocalGenStudio.app/
+
+# Python / Windows 虚拟环境、缓存与打包产物
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.tools/
+win-app/build/
+win-app/dist/
+win-app/LocalGenStudio.exe
+win-app/localgen_studio/resources/ps-plugin/
+*.zip
+
+# 双平台发行输出目录（可通过 scripts/package-release-apps.sh 一键重新生成）
+App/

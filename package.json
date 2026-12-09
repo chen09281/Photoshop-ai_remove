@@ -1,0 +1,30 @@
+{
+  "name": "ps-ai-generative-fill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Photoshop AI 修图与创成式生成 UXP 插件（支持 Nano Banana、Image2/OpenAI 兼容 API 及本地 ComfyUI / SD WebUI）",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:ccx": "npm run build && node scripts/package-ccx.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "upng-js": "^2.1.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

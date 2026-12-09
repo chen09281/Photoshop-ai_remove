@@ -1,0 +1,727 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #252525;
+  color: #ececec;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.app-shell,
+.settings-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: #252525;
+}
+
+/* 100% UXP 安全 Flexbox 工具类 */
+.row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.row-auto {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 0;
+}
+
+.mr-4 {
+  margin-right: 4px;
+}
+
+.mr-6 {
+  margin-right: 6px;
+}
+
+.mr-8 {
+  margin-right: 8px;
+}
+
+.mb-6 {
+  margin-bottom: 6px;
+}
+
+.mb-8 {
+  margin-bottom: 8px;
+}
+
+.mb-10 {
+  margin-bottom: 10px;
+}
+
+/* 顶部栏（适配 300px~900px 停靠宽度不溢出） */
+.top-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background-color: #2f2f2f;
+  border-bottom: 1px solid #424242;
+  flex-shrink: 0;
+}
+
+.brand-title {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  font-weight: 600;
+  font-size: 12px;
+  color: #f0f0f0;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+
+.brand-star {
+  color: #3b96ff;
+  font-size: 14px;
+  margin-right: 5px;
+}
+
+.header-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background-color: #808080;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.status-dot.online {
+  background-color: #2d9d78;
+}
+
+.status-dot.offline {
+  background-color: #e34850;
+}
+
+.engine-select {
+  flex: 1;
+  min-width: 96px;
+  max-width: 152px;
+  height: 30px;
+  margin: 0 6px 0 0;
+  font-size: 11px;
+}
+
+/* 主内容滚动容器 */
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 自定义按钮与交互元件（使用 div 彻底避免 UXP 原生 button 样式劫持） */
+.uxp-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid #4e4e4e;
+  background-color: #3a3a3a;
+  color: #ececec;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.uxp-btn:hover {
+  background-color: #484848;
+  border-color: #5e5e5e;
+}
+
+.uxp-btn.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.uxp-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.uxp-btn-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.primary-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+  border-radius: 17px;
+  background-color: #1473e6;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.primary-btn:hover {
+  background-color: #0d66d0;
+}
+
+.primary-btn.danger-btn {
+  background-color: #e34850;
+}
+
+.primary-btn.danger-btn:hover {
+  background-color: #c9373f;
+}
+
+.save-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 14px;
+  background-color: #1473e6;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.save-btn:hover {
+  background-color: #0d66d0;
+}
+
+.link-btn {
+  color: #909090;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+
+.link-btn:hover {
+  color: #ececec;
+}
+
+/* 4 模式分段标签栏 */
+.mode-tabs {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  background-color: #1c1c1c;
+  border: 1px solid #3f3f3f;
+  border-radius: 6px;
+  padding: 3px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.mode-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border-radius: 4px;
+  background-color: transparent;
+  color: #b0b0b0;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.mode-tab:hover {
+  color: #ffffff;
+}
+
+.mode-tab.active {
+  background-color: #1473e6;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 卡片容器 */
+.card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background-color: #2f2f2f;
+  border: 1px solid #404040;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.section-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #d4d4d4;
+  flex-shrink: 0;
+}
+
+.section-sub {
+  font-size: 10px;
+  font-weight: 400;
+  color: #909090;
+  white-space: nowrap;
+}
+
+/* UXP 原生输入控件（保留 32px 完整高度，不加垂直 padding 避免文字裁切） */
+.prompt-textarea {
+  width: 100%;
+  height: 78px;
+  margin: 0 0 8px 0;
+  font-size: 12px;
+}
+
+.uxp-textarea-sm {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.uxp-textarea-key {
+  width: 100%;
+  height: 54px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.key-masked-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid #484848;
+  background-color: #1d1d1d;
+  color: #cfcfcf;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.uxp-input {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.uxp-select {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.field-label {
+  font-size: 11px;
+  color: #b4b4b4;
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+
+/* 快捷提示词芯片 */
+.preset-wrap {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.preset-chip {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  background-color: #3a3a3a;
+  border: 1px solid #4d4d4d;
+  color: #cccccc;
+  font-size: 10px;
+  padding: 0 8px;
+  border-radius: 11px;
+  margin-right: 5px;
+  margin-bottom: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.preset-chip:hover {
+  border-color: #1473e6;
+  color: #ffffff;
+}
+
+/* 参考图区 */
+.ref-strip {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.ref-thumb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid #525252;
+  margin-right: 6px;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.ref-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ref-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ref-add-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid #525252;
+  background-color: #242424;
+  color: #cccccc;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+
+.ref-add-btn:hover {
+  border-color: #1473e6;
+  color: #ffffff;
+}
+
+/* 进度条与错误提示 */
+.progress-box {
+  width: 100%;
+  background-color: #1e1e1e;
+  border: 1px solid #404040;
+  border-radius: 5px;
+  padding: 8px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #3b3b3b;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.progress-fill {
+  height: 100%;
+  background-color: #1473e6;
+}
+
+.error-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background-color: #442226;
+  border: 1px solid #9e3a42;
+  color: #ffc5c9;
+  border-radius: 5px;
+  padding: 7px 9px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  word-break: break-all;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* 变体 3 列缩略图网格 */
+.variation-grid {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.variation-card {
+  position: relative;
+  width: 31%;
+  height: 86px;
+  margin-right: 3%;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 2px solid #444444;
+  background-color: #1c1c1c;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.variation-card.third {
+  margin-right: 0;
+}
+
+.variation-card.active {
+  border-color: #1473e6;
+}
+
+.variation-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.variation-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background-color: #1473e6;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 18px;
+}
+
+.variation-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background-color: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.empty-hint {
+  color: #9c9c9c;
+  font-size: 11px;
+  text-align: center;
+  padding: 6px 4px;
+}
+
+/* 参数滑块（26px 保证不裁切 UXP 滑块把手） */
+.param-row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.param-label {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 11px;
+  color: #b8b8b8;
+  margin-bottom: 2px;
+}
+
+.param-slider {
+  width: 100%;
+  height: 26px;
+  margin: 0;
+}
+
+/* 底部状态栏 */
+.bottom-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-top: 1px solid #424242;
+  background-color: #2f2f2f;
+  font-size: 10px;
+  color: #a8a8a8;
+  flex-shrink: 0;
+}
+
+.layer-pill {
+  background-color: #3b3b3b;
+  border: 1px solid #4e4e4e;
+  padding: 2px 7px;
+  border-radius: 4px;
+  color: #ececec;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 设置页分段栏与底部栏 */
+.settings-tabs {
+  display: flex;
+  flex-direction: row;
+  padding: 8px 10px 4px 10px;
+  background-color: #252525;
+  flex-shrink: 0;
+}
+
+.settings-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  height: 28px;
+  border: 1px solid #424242;
+  border-radius: 5px;
+  background-color: #2f2f2f;
+  color: #b8b8b8;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.settings-tab.active {
+  background-color: #1473e6;
+  border-color: #1473e6;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.settings-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-top: 1px solid #424242;
+  background-color: #2f2f2f;
+  flex-shrink: 0;
+}
+
+.health-msg {
+  width: 100%;
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-top: 6px;
+  word-break: break-all;
+  overflow-wrap: break-word;
+  overflow: hidden;
+}
+
+.health-msg.ok {
+  background-color: #1e3b32;
+  border: 1px solid #2d9d78;
+  color: #8bf0cc;
+}
+
+.health-msg.fail {
+  background-color: #442226;
+  border: 1px solid #a83c44;
+  color: #ffc5c9;
+}

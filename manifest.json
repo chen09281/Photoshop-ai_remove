@@ -1,0 +1,82 @@
+{
+  "id": "com.threepoint.ps.ai.genfill",
+  "name": "AI 修图 · 创成式生成",
+  "version": "1.0.0",
+  "main": "index.html",
+  "manifestVersion": 5,
+  "host": {
+    "app": "PS",
+    "minVersion": "24.5.0",
+    "data": {
+      "apiVersion": 2
+    }
+  },
+  "icons": [
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/icon-dark.png",
+      "scale": [1, 2],
+      "theme": ["darkest", "dark", "medium"],
+      "species": ["generic"]
+    },
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/icon-light.png",
+      "scale": [1, 2],
+      "theme": ["lightest", "light"],
+      "species": ["generic"]
+    }
+  ],
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "aiGenFillPanel",
+      "label": {
+        "default": "AI 创成式生成"
+      },
+      "minimumSize": {
+        "width": 300,
+        "height": 520
+      },
+      "maximumSize": {
+        "width": 900,
+        "height": 2000
+      },
+      "preferredDockedSize": {
+        "width": 360,
+        "height": 760
+      },
+      "preferredFloatingSize": {
+        "width": 380,
+        "height": 780
+      },
+      "icons": [
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/icon-dark.png",
+          "scale": [1, 2],
+          "theme": ["darkest", "dark", "medium"],
+          "species": ["chrome"]
+        },
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/icon-light.png",
+          "scale": [1, 2],
+          "theme": ["lightest", "light"],
+          "species": ["chrome"]
+        }
+      ]
+    }
+  ],
+  "requiredPermissions": {
+    "network": {
+      "domains": "all"
+    },
+    "localFileSystem": "request",
+    "clipboard": "readAndWrite"
+  }
+}

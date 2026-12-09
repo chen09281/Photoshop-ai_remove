@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localgen-studio-windows"
+version = "1.0.0"
+description = "LocalGen Studio for Windows - 本地 AI 修图与 OpenAI 兼容 API 桌面应用"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
