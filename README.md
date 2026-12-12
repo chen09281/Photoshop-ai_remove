@@ -1,5 +1,18 @@
 # AI 修图 · 创成式生成（Photoshop UXP 插件 + LocalGen Studio 双端桌面引擎）
 
+<p align="center">
+  <img src="./assets/promo/banner-hero.jpg" alt="AI Generative Fill & Retouch Banner" width="100%" />
+</p>
+
+<p align="center">
+  <a href="#一核心功能">核心功能</a> •
+  <a href="#二项目特色">项目特色</a> •
+  <a href="#macos-使用指南apple-silicon">macOS 使用指南</a> •
+  <a href="#windows-使用指南rtx-cuda--cpu">Windows 使用指南</a> •
+  <a href="#源码构建与调试">源码构建</a> •
+  <a href="#五更新日志changelog">更新日志</a>
+</p>
+
 对标 Adobe Photoshop 官方「创成式填充 / 创成式扩展」体验的跨平台开源 AI 修图工作流，提供 **Photoshop 2024–2026 UXP 插件**、**macOS Apple Silicon 原生桌面引擎（SwiftUI + Metal MPS）** 以及 **Windows 桌面便携版（RTX CUDA / CPU）**，全面打通云端 API 与本地免费推理。
 
 ---
@@ -38,6 +51,10 @@
 
 ## 二、项目特色
 
+<p align="center">
+  <img src="./assets/promo/promo-cross-platform.jpg" alt="LocalGen Studio Cross-Platform Architecture" width="100%" />
+</p>
+
 - **开箱即用的双平台分享包**：
   - **macOS**：纯 Swift 6 + SwiftUI 原生应用，提供 `.app` 与 `.dmg` 镜像（约 1.9 MB），支持 Apple Silicon 统一内存实时压力监控与空闲自动卸载。
   - **Windows**：自带 Go 交叉编译 Win64 原生图形引导启动器 `LocalGenStudio.exe`（约 1.9 MB，无黑框、0.05 秒出界面），零环境新电脑双击即可在图形界面内自动测速国内源配置 Python/CUDA 环境；提供绿色便携压缩包（约 1.2 MB）。
@@ -56,6 +73,7 @@
 ```text
 ├── src/                  # Photoshop UXP 插件源码 (React + TypeScript + Zustand)
 ├── tests/                # 插件 Vitest 单元测试
+├── assets/promo/         # 项目宣传海报与主视觉资源
 ├── mac-app/              # macOS 原生 LocalGen Studio (Swift 6 + SwiftUI + Worker)
 ├── win-app/              # Windows 版 LocalGen Studio (PySide6 + FastAPI + Go 启动器)
 ├── colab/                # Google Colab T4 / MiniMax-H3 隧道 API Notebook
@@ -65,15 +83,42 @@
     └── Windows/          # LocalGenStudio-Windows/, Portable.zip, 使用说明
 ```
 
+相关文档直达：[macOS 开发说明](./mac-app/README.md) ｜ [Windows 完整使用手册](./WINDOWS_GUIDE.md) ｜ [Google Colab 云端隧道版](./colab/README.md)
+
 ---
 
 ## 四、快速安装与使用
 
-### 方式一：直接使用双平台成品包（推荐）
-- **macOS**：打开 `App/macOS/LocalGenStudio.app`（或挂载 `.dmg`）→ 点击「控制台与 API」里的 **「一键安装到 Photoshop」** → 首次使用在「模型库」补全本地运行环境 → `Cmd + Q` 重启 Photoshop 即可在 `增效工具 -> AI 修图 · 创成式生成` 打开面板。
-- **Windows**：解压 `App/Windows/LocalGenStudio-Windows-Portable.zip` → 双击 `LocalGenStudio.exe` → 在「控制台与 API」点击 **「一键安装到 Photoshop」** → 重启 Photoshop（详细说明见 [WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)）。
+> 请根据你的操作系统选择对应教程；两种平台均内置了最新 Photoshop 插件的一键安装器，无需手动找系统隐藏目录。
 
-### 方式二：源码构建与调试
+### macOS 使用指南（Apple Silicon）
+
+1. **下载与启动**：挂载 `LocalGenStudio-macOS-AppleSilicon.dmg`（或打开本地 `App/macOS/LocalGenStudio.app`），将 **LocalGen Studio** 拖入「应用程序」并双击打开。
+   - 若首次打开提示「无法验证开发者」，请右键图标选 **打开**，或去「系统设置 → 隐私与安全性」点 **仍要打开**。
+2. **安装 Photoshop 插件**：在 App 的 **「控制台与 API」** 页面点击 **「一键安装到 Photoshop」**。
+3. **配置本地推理环境（首次使用）**：切换到左侧 **「模型库」**，点击 **「更新 / 补全依赖」**（默认已启用清华 PyPI + `hf-mirror` 国内镜像加速），等待环境就绪后点击 `LaMa` 或 `RealVisXL V4 Inpaint` 加载模型。
+4. **在 Photoshop 中开始修图**：
+   - 使用 `Cmd + Q` **完全退出并重启 Photoshop 2024–2026**。
+   - 打开菜单 **`增效工具 (Plugins) → AI 修图 · 创成式生成`**。
+   - 保持 LocalGen Studio 运行，在插件右上角选 **`[本地] LocalGen Studio`**，或点「设置 → **从 App 一键同步**」即可自动同步你在桌面端填好的本地与云端 API 配置。
+
+---
+
+### Windows 使用指南（RTX CUDA / CPU）
+
+1. **下载与启动**：下载并解压 `LocalGenStudio-Windows-Portable.zip` 到任意英文或中文目录（已全面兼容中文用户名与路径），双击运行 **`LocalGenStudio.exe`**。
+   - 本启动器为原生 64 位图形引导程序（无黑框闪退），若电脑没有任何 Python 环境，它会在图形界面内自动测速国内源并静默配置独立环境。
+2. **安装 Photoshop 插件**：进入 App 的 **「控制台与 API」** 页面点击 **「一键安装到 Photoshop」**（或双击仓库内的 [scripts/install-ps-plugin-windows.bat](./scripts/install-ps-plugin-windows.bat)）。
+3. **补全推理依赖与选模型**：若顶部提示缺少 AI 推理库，点击 **「一键补全 AI 环境（自动选国内源）」**；就绪后推荐 8 GB 显存用户优先使用 **`LaMa 极速消除`** 与 **`RealVisXL V4 Inpaint`**。
+4. **在 Photoshop 中开始修图**：
+   - 完全退出并重启 Photoshop，在 **`增效工具 → AI 修图 · 创成式生成`** 打开面板。
+   - 保持桌面 App 运行，在插件设置页点 **「从 App 一键同步」** 即可无缝联动本地与云端配置。
+   - 更详细的 Windows 参数调优与云端 Actions 打包见：[WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)。
+
+---
+
+### 源码构建与调试
+
 ```bash
 # 1. 构建并验证 PS 插件
 npm install
@@ -81,7 +126,7 @@ npm run typecheck
 npm run test
 npm run package:ccx        # 生成 ps-ai-generative-fill.ccx 并同步内置到桌面端
 
-# 2. 运行 macOS 端测试并打包
+# 2. 运行 macOS 端测试
 cd mac-app && swift test && cd ..
 
 # 3. 运行 Windows 端测试
