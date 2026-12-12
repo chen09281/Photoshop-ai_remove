@@ -12,144 +12,94 @@ import { normalizeBaseUrl } from './utils';
  * 用户也可在设置页导入任意自定义 ComfyUI API Workflow JSON 并调整节点映射
  */
 export function getBuiltinComfyWorkflow(
-  preset: 'flux-fill-inpaint' | 'sdxl-inpaint'
+  preset: 'flux-fill-inpaint' | 'sdxl-inpaint',
+  hasMask = true
 ): { workflow: Record<string, Record<string, unknown>>; mapping: ComfyUINodeMapping } {
-  if (preset === 'flux-fill-inpaint') {
-    return {
-      mapping: {
-        imageNodeId: '12',
-        maskNodeId: '15',
-        positivePromptNodeId: '6',
-        negativePromptNodeId: '7',
-        samplerNodeId: '3',
+  const isFlux = preset === 'flux-fill-inpaint';
+  const workflow: Record<string, Record<string, unknown>> = {
+    '4': {
+      class_type: 'CheckpointLoaderSimple',
+      inputs: {
+        ckpt_name: isFlux ? 'flux1-fill-dev.safetensors' : 'sd_xl_base_1.0.safetensors',
       },
-      workflow: {
-        '4': {
-          class_type: 'CheckpointLoaderSimple',
-          inputs: { ckpt_name: 'flux1-fill-dev.safetensors' },
-        },
-        '6': {
-          class_type: 'CLIPTextEncode',
-          inputs: { text: '', clip: ['4', 1] },
-        },
-        '7': {
-          class_type: 'CLIPTextEncode',
-          inputs: { text: 'blurry, low quality, artifact', clip: ['4', 1] },
-        },
-        '12': {
-          class_type: 'LoadImage',
-          inputs: { image: 'ps_context.png' },
-        },
-        '15': {
-          class_type: 'LoadImage',
-          inputs: { image: 'ps_mask.png' },
-        },
-        '16': {
-          class_type: 'ImageToMask',
-          inputs: { image: ['15', 0], channel: 'red' },
-        },
-        '17': {
+    },
+    '6': {
+      class_type: 'CLIPTextEncode',
+      inputs: { text: '', clip: ['4', 1] },
+    },
+    '7': {
+      class_type: 'CLIPTextEncode',
+      inputs: {
+        text: isFlux ? 'blurry, low quality, artifact' : 'ugly, blurry, watermark, lowres',
+        clip: ['4', 1],
+      },
+    },
+    '12': {
+      class_type: 'LoadImage',
+      inputs: { image: 'ps_context.png' },
+    },
+    '17': hasMask
+      ? {
           class_type: 'VAEEncodeForInpaint',
           inputs: {
             pixels: ['12', 0],
             vae: ['4', 2],
             mask: ['16', 0],
-            grow_mask_by: 6,
+            grow_mask_by: isFlux ? 6 : 8,
           },
-        },
-        '3': {
-          class_type: 'KSampler',
+        }
+      : {
+          class_type: 'VAEEncode',
           inputs: {
-            seed: 42,
-            steps: 24,
-            cfg: 3.5,
-            sampler_name: 'euler',
-            scheduler: 'simple',
-            denoise: 0.9,
-            model: ['4', 0],
-            positive: ['6', 0],
-            negative: ['7', 0],
-            latent_image: ['17', 0],
+            pixels: ['12', 0],
+            vae: ['4', 2],
           },
         },
-        '8': {
-          class_type: 'VAEDecode',
-          inputs: { samples: ['3', 0], vae: ['4', 2] },
-        },
-        '9': {
-          class_type: 'SaveImage',
-          inputs: { filename_prefix: 'ps_ai_genfill', images: ['8', 0] },
-        },
+    '3': {
+      class_type: 'KSampler',
+      inputs: {
+        seed: 42,
+        steps: isFlux ? 24 : 28,
+        cfg: isFlux ? 3.5 : 7.0,
+        sampler_name: isFlux ? 'euler' : 'dpmpp_2m',
+        scheduler: isFlux ? 'simple' : 'karras',
+        denoise: isFlux ? 0.9 : 0.85,
+        model: ['4', 0],
+        positive: ['6', 0],
+        negative: ['7', 0],
+        latent_image: ['17', 0],
       },
+    },
+    '8': {
+      class_type: 'VAEDecode',
+      inputs: { samples: ['3', 0], vae: ['4', 2] },
+    },
+    '9': {
+      class_type: 'SaveImage',
+      inputs: { filename_prefix: 'ps_ai_genfill', images: ['8', 0] },
+    },
+  };
+
+  if (hasMask) {
+    workflow['15'] = {
+      class_type: 'LoadImage',
+      inputs: { image: 'ps_mask.png' },
+    };
+    workflow['16'] = {
+      class_type: 'ImageToMask',
+      inputs: { image: ['15', 0], channel: 'red' },
     };
   }
 
   return {
     mapping: {
       imageNodeId: '12',
-      maskNodeId: '15',
+      maskNodeId: hasMask ? '15' : '',
       positivePromptNodeId: '6',
       negativePromptNodeId: '7',
       samplerNodeId: '3',
     },
-    workflow: {
-      '4': {
-        class_type: 'CheckpointLoaderSimple',
-        inputs: { ckpt_name: 'sd_xl_base_1.0.safetensors' },
-      },
-      '6': {
-        class_type: 'CLIPTextEncode',
-        inputs: { text: '', clip: ['4', 1] },
-      },
-      '7': {
-        class_type: 'CLIPTextEncode',
-        inputs: { text: 'ugly, blurry, watermark, lowres', clip: ['4', 1] },
-      },
-      '12': {
-        class_type: 'LoadImage',
-        inputs: { image: 'ps_context.png' },
-      },
-      '15': {
-        class_type: 'LoadImage',
-        inputs: { image: 'ps_mask.png' },
-      },
-      '16': {
-        class_type: 'ImageToMask',
-        inputs: { image: ['15', 0], channel: 'red' },
-      },
-      '17': {
-        class_type: 'VAEEncodeForInpaint',
-        inputs: {
-          pixels: ['12', 0],
-          vae: ['4', 2],
-          mask: ['16', 0],
-          grow_mask_by: 8,
-        },
-      },
-      '3': {
-        class_type: 'KSampler',
-        inputs: {
-          seed: 42,
-          steps: 28,
-          cfg: 7.0,
-          sampler_name: 'dpmpp_2m',
-          scheduler: 'karras',
-          denoise: 0.85,
-          model: ['4', 0],
-          positive: ['6', 0],
-          negative: ['7', 0],
-          latent_image: ['17', 0],
-        },
-      },
-      '8': {
-        class_type: 'VAEDecode',
-        inputs: { samples: ['3', 0], vae: ['4', 2] },
-      },
-      '9': {
-        class_type: 'SaveImage',
-        inputs: { filename_prefix: 'ps_ai_genfill', images: ['8', 0] },
-      },
-    },
+    workflow,
   };
 }
 
@@ -262,10 +212,11 @@ export class ComfyUIProvider implements IImageProvider {
       mapping = this.config.nodeMapping;
     } else {
       const builtin = getBuiltinComfyWorkflow(
-        this.config.workflowPreset === 'sdxl-inpaint' ? 'sdxl-inpaint' : 'flux-fill-inpaint'
+        this.config.workflowPreset === 'sdxl-inpaint' ? 'sdxl-inpaint' : 'flux-fill-inpaint',
+        Boolean(maskFilename)
       );
       baseWorkflow = builtin.workflow;
-      mapping = this.config.nodeMapping.imageNodeId ? this.config.nodeMapping : builtin.mapping;
+      mapping = builtin.mapping;
     }
 
     const total = Math.max(1, Math.min(4, input.count));
@@ -381,6 +332,7 @@ export class ComfyUIProvider implements IImageProvider {
   ): Promise<{ filename: string; subfolder: string; type: string }> {
     // 尝试开启 WebSocket 监听实时采样进度（若环境不支持 WS 则静默降级为纯轮询）
     let ws: WebSocket | null = null;
+    let wsExecutionError: string | null = null;
     try {
       if (typeof WebSocket !== 'undefined') {
         const wsUrl = baseUrl.replace(/^http/, 'ws') + `/ws?clientId=${encodeURIComponent(clientId)}`;
@@ -392,6 +344,12 @@ export class ComfyUIProvider implements IImageProvider {
             if (msg.type === 'progress' && msg.data?.max > 0) {
               const pct = Math.min(99, Math.round((msg.data.value / msg.data.max) * 100));
               onStepProgress(pct);
+            } else if (
+              msg.type === 'execution_error' &&
+              (!msg.data?.prompt_id || msg.data.prompt_id === promptId)
+            ) {
+              const nodeInfo = msg.data?.node_type ? `[${msg.data.node_type}] ` : '';
+              wsExecutionError = `${nodeInfo}${msg.data?.exception_message || '工作流节点执行失败'}`;
             }
           } catch {
             // 忽略非 JSON 二进制预览帧
@@ -408,12 +366,20 @@ export class ComfyUIProvider implements IImageProvider {
         if (signal?.aborted) {
           throw new Error('任务已取消');
         }
+        if (wsExecutionError) {
+          throw new Error(`ComfyUI 执行失败: ${wsExecutionError}`);
+        }
 
         const histRes = await fetch(`${baseUrl}/history/${encodeURIComponent(promptId)}`, { signal });
         if (histRes.ok) {
           const histJson = (await histRes.json()) as Record<
             string,
             {
+              status?: {
+                status_str?: string;
+                completed?: boolean;
+                messages?: Array<[string, Record<string, unknown>?]>;
+              };
               outputs?: Record<
                 string,
                 { images?: Array<{ filename: string; subfolder: string; type: string }> }
@@ -421,12 +387,29 @@ export class ComfyUIProvider implements IImageProvider {
             }
           >;
           const record = histJson[promptId];
-          if (record?.outputs) {
-            for (const nodeOut of Object.values(record.outputs)) {
-              if (nodeOut.images && nodeOut.images.length > 0) {
-                return nodeOut.images[0];
-              }
+          if (record?.status) {
+            const errMsgEntry = record.status.messages?.find(
+              (m) => Array.isArray(m) && m[0] === 'execution_error'
+            );
+            if (record.status.status_str === 'error' || errMsgEntry) {
+              const detail = (errMsgEntry?.[1] ?? {}) as Record<string, unknown>;
+              const nodeType = typeof detail.node_type === 'string' ? `[${detail.node_type}] ` : '';
+              const excMsg =
+                typeof detail.exception_message === 'string'
+                  ? detail.exception_message.trim()
+                  : '工作流执行失败，请检查 ComfyUI 控制台日志';
+              throw new Error(`ComfyUI 执行失败: ${nodeType}${excMsg}`);
             }
+          }
+          if (record?.outputs) {
+            const images = Object.values(record.outputs).flatMap((node) => node.images ?? []);
+            const saved = images.find((image) => image.type === 'output');
+            if (saved) return saved;
+            // 仅输出 PreviewImage 的自定义工作流也可以在完成后返回预览图。
+            if (record.status?.completed !== false && images.length) return images[0];
+          }
+          if (record?.status?.completed) {
+            throw new Error('ComfyUI 已完成执行，但未输出任何图像（请检查 SaveImage 节点）');
           }
         }
         await new Promise((r) => setTimeout(r, 800));

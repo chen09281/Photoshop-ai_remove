@@ -1,4 +1,4 @@
-import { base64ToUint8, uint8ToBase64 } from '../imaging/pngCodec';
+import { base64ToUint8, uint8ToBase64, imageMimeType, pngBytesToDataUrl } from '../imaging/pngCodec';
 import type { GeneratedImageResult, GenerationInput, GenerationMode } from '../types/generation';
 import type {
   IImageProvider,
@@ -235,8 +235,12 @@ export class NanoBananaProvider implements IImageProvider {
 
     // 2. 提交生成任务
     const aspectRatio = computeNearestAspectRatio(input.width, input.height);
+    const requestedSeed = typeof input.seed === 'number' && Number.isSafeInteger(input.seed) && input.seed >= 0
+      ? input.seed + variationIndex
+      : undefined;
     const payload: Record<string, unknown> = {
       model,
+      ...(requestedSeed !== undefined ? { seed: requestedSeed } : {}),
       prompt: instruction,
       image_urls: imageUrls,
       size: aspectRatio,
@@ -264,13 +268,12 @@ export class NanoBananaProvider implements IImageProvider {
       task_id?: string;
       status?: string;
       results?: string[];
-      data?: Array<{ url?: string; b64_json?: string }>;
+      seed?: number;
+      data?: Array<{ url?: string; b64_json?: string; seed?: number }>;
     };
 
-    const seed =
-      typeof input.seed === 'number' && input.seed >= 0
-        ? input.seed + variationIndex
-        : undefined;
+    // 异步服务可能忽略 seed，只展示服务端确认的值。
+    const seed = json.data?.[0]?.seed ?? json.seed;
 
     // 情况 A：同步返回 data[]
     if (json.data && json.data.length > 0) {
@@ -313,6 +316,7 @@ export class NanoBananaProvider implements IImageProvider {
         const task = (await pollRes.json()) as {
           status?: string;
           progress?: number;
+          seed?: number;
           results?: string[];
           error?: { message?: string } | string;
         };
@@ -330,7 +334,7 @@ export class NanoBananaProvider implements IImageProvider {
           if (!resultUrl) {
             throw new Error('云端任务已完成但未返回图像地址');
           }
-          return this.resolveImageUrlOrDataUrl(resultUrl, seed, input.signal);
+          return this.resolveImageUrlOrDataUrl(resultUrl, task.seed ?? seed, input.signal);
         }
 
         if (task.status === 'failed' || task.status === 'error') {
@@ -362,7 +366,7 @@ export class NanoBananaProvider implements IImageProvider {
         ...customHeaders,
       },
       body: JSON.stringify({
-        base64_data: `data:image/png;base64,${uint8ToBase64(pngBytes)}`,
+        base64_data: pngBytesToDataUrl(pngBytes, imageMimeType(pngBytes)),
       }),
       signal,
     });
@@ -430,7 +434,7 @@ export class NanoBananaProvider implements IImageProvider {
     for (const refPng of input.referenceImagesPng ?? []) {
       parts.push({
         inlineData: {
-          mimeType: 'image/png',
+          mimeType: imageMimeType(refPng),
           data: uint8ToBase64(refPng),
         },
       });
@@ -539,7 +543,7 @@ export class NanoBananaProvider implements IImageProvider {
       content.push({
         type: 'image_url',
         image_url: {
-          url: `data:image/png;base64,${uint8ToBase64(refPng)}`,
+          url: pngBytesToDataUrl(refPng, imageMimeType(refPng)),
         },
       });
     }

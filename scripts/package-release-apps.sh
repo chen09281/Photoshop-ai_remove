@@ -126,6 +126,37 @@ PYEOF
 find "$WIN_PORTABLE" -name ".DS_Store" -delete
 (cd "$WIN_OUT" && zip -r -q "LocalGenStudio-Windows-Portable.zip" "LocalGenStudio-Windows")
 
+# 根目录保留 Windows 源码包，和便携版同时刷新，避免交付旧插件。
+python3 - "$ROOT_DIR" <<'PYEOF'
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+root = Path(sys.argv[1])
+source = root / "win-app"
+with NamedTemporaryFile(dir=root, suffix=".zip", delete=False) as handle:
+    staged = Path(handle.name)
+try:
+    with ZipFile(staged, "w", ZIP_DEFLATED) as archive:
+        for path in sorted(source.rglob("*")):
+            relative = path.relative_to(source)
+            if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
+                continue
+            if relative.parts[0] not in {"launcher", "localgen_studio", "tests"} and not (
+                len(relative.parts) == 1 and path.suffix in {
+                    ".md", ".ps1", ".bat", ".py", ".txt", ".toml", ".spec", ".exe"
+                }
+            ):
+                continue
+            if path.is_file() and not path.is_symlink() and path.suffix not in {".pyc", ".pyo"}:
+                archive.write(path, path.relative_to(root))
+    staged.chmod(0o644)
+    staged.replace(root / "win-app.zip")
+finally:
+    staged.unlink(missing_ok=True)
+PYEOF
+
 echo "[4/4] 双平台分享包打包完成！"
 echo ""
 echo "📂 macOS 分享目录 ($MAC_OUT):"

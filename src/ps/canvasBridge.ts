@@ -30,6 +30,8 @@ export interface DocumentSnapshot {
 }
 
 export interface CapturedGenerationPayload {
+  /** 发起生成时的 Photoshop 文档 ID */
+  documentId?: number;
   cropPlan: CropPlan;
   detectedMode: GenerationMode;
   /** 原始裁剪分辨率的 RGBA 数据 */
@@ -119,7 +121,7 @@ export async function getDocumentSnapshot(): Promise<DocumentSnapshot> {
             _obj: 'get',
             _target: [
               { _property: 'selection' },
-              { _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' },
+              { _ref: 'document', _id: doc.id },
             ],
           },
         ],
@@ -217,7 +219,8 @@ function hasTransparentAreaInMask(rgba: Uint8Array, mask: Uint8Array): boolean {
  */
 export async function captureCanvasForGeneration(
   requestedMode: GenerationMode,
-  params: GenerationParams
+  params: GenerationParams,
+  expectedDocumentId?: number
 ): Promise<CapturedGenerationPayload> {
   if (!isInsidePhotoshop()) {
     throw new Error('当前未在 Photoshop UXP 宿主环境中运行，请在 Photoshop 2026 中加载插件。');
@@ -230,8 +233,20 @@ export async function captureCanvasForGeneration(
     throw new Error('请先在 Photoshop 中打开一张图像文档。');
   }
 
+  const assertSourceDocument = () => {
+    if (app.activeDocument?.id !== doc.id ||
+        (expectedDocumentId !== undefined && doc.id !== expectedDocumentId)) {
+      throw new Error('读取画布时文档已切换，请切回原文档后重试。');
+    }
+  };
+  assertSourceDocument();
   const snapshot = await getDocumentSnapshot();
+  assertSourceDocument();
   const useSelection = requestedMode !== 'img2img' && snapshot.hasSelection && snapshot.selectionBounds;
+
+  if ((requestedMode === 'inpaint' || requestedMode === 'remove') && !useSelection) {
+    throw new Error('原选区已消失，请重新框选后生成。');
+  }
 
   const selectionBounds: RectBounds = useSelection
     ? snapshot.selectionBounds!
@@ -254,6 +269,23 @@ export async function captureCanvasForGeneration(
 
   await core.executeAsModal(
     async () => {
+      assertSourceDocument();
+      // 确保先退出「图层蒙版」编辑态，切回 RGB 复合通道，防止连续二次生成时读取像素/选区报错
+      try {
+        await photoshop.action.batchPlay(
+          [
+            {
+              _obj: 'select',
+              _target: [{ _ref: 'channel', _enum: 'channel', _value: 'RGB' }],
+              makeVisible: false,
+            },
+          ],
+          {}
+        );
+      } catch {
+        // 忽略灰度/CMYK等非 RGB 文档的通道切换异常
+      }
+
       // 1. 直接使用 Photoshop C++ 引擎硬件降采样读取上下文像素（避免 4K/8K 原图拖垮 JS 主线程）
       const pixelResult = await imaging.getPixels({
         documentID: doc.id,
@@ -332,23 +364,20 @@ export async function captureCanvasForGeneration(
           }
         }
 
-        // 轻微膨胀 6px，确保连同物体边缘暗影/抗锯齿边一起交给 AI 彻底清除重绘
-        const dilatedMask = dilateGrayscaleMask(
-          fullMask,
-          cropPlan.targetWidth,
-          cropPlan.targetHeight,
-          6
-        );
-        const scaledFeather = Math.max(0, Math.round(params.featherRadius * cropPlan.scale));
-        maskGrayTarget =
-          scaledFeather > 0
-            ? featherGrayscaleMask(
-                dilatedMask,
-                cropPlan.targetWidth,
-                cropPlan.targetHeight,
-                Math.min(6, scaledFeather)
-              )
-            : dilatedMask;
+        // 只在这里羽化一次，原生组蒙版和像素 Alpha 使用同一份软边。
+        const radius = Math.max(0, Math.round(params.featherRadius * cropPlan.scale));
+        maskGrayTarget = fullMask;
+        if (radius > 0) {
+          const { targetWidth: w, targetHeight: h } = cropPlan;
+          const expanded = dilateGrayscaleMask(fullMask, w, h, Math.min(4, Math.ceil(radius / 2)));
+          const soft = featherGrayscaleMask(expanded, w, h, radius);
+          // 细线、微小选区的峰值会被模糊冲淡。保留原选区内部，仅向外柔化过渡。
+          for (let i = 0; i < soft.length; i++) soft[i] = Math.max(fullMask[i], soft[i]);
+          maskGrayTarget = soft;
+        }
+        if (!maskGrayTarget.some((value) => value > 127)) {
+          throw new Error('选区没有可重绘的像素，请扩大选区或减少选区羽化。');
+        }
       }
     },
     { commandName: 'AI 创成式生成：读取画布与选区' }
@@ -391,6 +420,7 @@ export async function captureCanvasForGeneration(
   }
 
   return {
+    documentId: doc.id,
     cropPlan,
     detectedMode,
     contextRgbaOriginal: contextRgbaTarget,

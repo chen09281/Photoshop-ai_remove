@@ -47,8 +47,12 @@ export interface VariationItem {
 /** 一组 AI 创成式生成记录（绑定一个 PS 图层组） */
 export interface GenerationGroupRecord {
   id: string;
+  /** 所属 Photoshop 文档 ID（防止跨文档误写或误删同 ID 图层） */
+  documentId?: number;
   /** Photoshop 中的图层组 ID */
   groupLayerId: number;
+  /** 该图层组是否成功绑定了原生 Photoshop 组蒙版（false 时追加变体需继续烘焙像素 Alpha） */
+  hasGroupMask?: boolean;
   /** 组名称 */
   groupName: string;
   mode: GenerationMode;

@@ -8,7 +8,7 @@ import time
 from typing import Callable, List, Optional
 import uuid
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -16,6 +16,7 @@ from .config import AppConfig
 from .engine import InferenceEngine, png_bytes_to_b64
 from .hardware import capture_hardware_snapshot
 from .models_catalog import BUILTIN_MODELS
+from .plugin_config_hub import PSPluginConfigProfile, build_plugin_config_bundle
 
 
 @dataclass
@@ -42,6 +43,7 @@ def create_api_app(
     get_config: Callable[[], AppConfig],
     engine: InferenceEngine,
     on_log: Optional[Callable[[APILogEntry], None]] = None,
+    get_plugin_profile: Optional[Callable[[], PSPluginConfigProfile]] = None,
 ) -> FastAPI:
     app = FastAPI(title="LocalGen Studio Windows API", version="1.0.0")
     app.add_middleware(
@@ -123,14 +125,57 @@ def create_api_app(
             ],
         }
 
+    _PROXY_HEADERS = (
+        "x-forwarded-for",
+        "cf-connecting-ip",
+        "x-real-ip",
+        "forwarded",
+        "true-client-ip",
+    )
+
+    def _require_localhost_direct(request: Request) -> None:
+        """配置同步接口仅允许本机回环直连，防止通过局域网或 Cloudflare 隧道共享推理服务时暴露云端 API Key"""
+        host = (request.client.host if request.client else "").strip().lower()
+        if host.startswith("::ffff:"):
+            host = host[len("::ffff:") :]
+        is_loopback = host in ("127.0.0.1", "::1", "localhost", "testclient")
+        has_proxy_hdr = any(request.headers.get(h) for h in _PROXY_HEADERS)
+        if not is_loopback or has_proxy_hdr:
+            raise HTTPException(
+                status_code=403,
+                detail="Configuration sync is restricted to localhost direct connections only.",
+            )
+
+    @app.get("/v1/ps-plugin/config")
+    def ps_plugin_config(
+        request: Request,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        _require_localhost_direct(request)
+        _verify_auth(authorization)
+        cfg = get_config()
+        profile = get_plugin_profile() if get_plugin_profile else PSPluginConfigProfile()
+        return build_plugin_config_bundle(
+            profile=profile,
+            app_config=cfg,
+            loaded_model_id=engine.loaded_model_id or cfg.active_model_id,
+            include_api_keys=True,
+            source="LocalGen Studio (Windows)",
+        )
+
     @app.post("/v1/images/edits")
-    async def images_edits(
+    # 同步端点由 FastAPI 在线程池执行，模型锁和推理不会阻塞事件循环。
+    def images_edits(
         image: UploadFile = File(...),
         mask: Optional[UploadFile] = File(default=None),
         prompt: str = Form(default=""),
         model: Optional[str] = Form(default=None),
         n: int = Form(default=1),
         quality: str = Form(default="auto"),
+        strength: Optional[float] = Form(default=None, gt=0, le=1),
+        seed: Optional[int] = Form(default=None, ge=0, le=2**53 - 4),
+        negative_prompt: str = Form(default=""),
+        reference_images: Optional[List[UploadFile]] = File(default=None),
         authorization: Optional[str] = Header(default=None),
     ):
         _verify_auth(authorization)
@@ -138,8 +183,10 @@ def create_api_app(
         target_model = (model or cfg.active_model_id).strip()
         start_ts = time.time()
         try:
-            image_bytes = await image.read()
-            mask_bytes = await mask.read() if mask is not None else None
+            if len(reference_images or []) > 4:
+                raise ValueError("最多支持 4 张参考图")
+            image_bytes = image.file.read()
+            mask_bytes = mask.file.read() if mask is not None else None
             outputs = engine.edit_images(
                 model_id=target_model,
                 image_bytes=image_bytes,
@@ -147,6 +194,10 @@ def create_api_app(
                 prompt=prompt,
                 count=n,
                 quality=quality,
+                strength=strength,
+                seed=seed,
+                negative_prompt=negative_prompt,
+                reference_images=[ref.file.read() for ref in reference_images or []],
                 hf_endpoint=cfg.hf_endpoint,
                 low_vram_offload=cfg.low_vram_offload,
             )
@@ -160,7 +211,10 @@ def create_api_app(
             )
             return {
                 "created": int(time.time()),
-                "data": [{"b64_json": png_bytes_to_b64(item)} for item in outputs],
+                "data": [
+                    {"b64_json": png_bytes_to_b64(item), **({"seed": seed + i} if seed is not None else {})}
+                    for i, item in enumerate(outputs)
+                ],
             }
         except ValueError as exc:
             _record("/v1/images/edits", target_model, prompt, 400, start_ts, error_message=str(exc))

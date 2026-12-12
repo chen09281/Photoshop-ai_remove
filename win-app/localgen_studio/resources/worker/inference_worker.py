@@ -9,6 +9,7 @@ import gc
 import io
 import os
 from pathlib import Path
+import secrets
 import sys
 import traceback
 from typing import List, Optional
@@ -18,6 +19,11 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from PIL import Image, ImageFilter
 from pydantic import BaseModel
+
+if __package__:
+    from .reference_context import add_reference_context
+else:
+    from reference_context import add_reference_context
 
 app = FastAPI(title="LocalGen Studio Windows Inference Worker")
 
@@ -80,7 +86,7 @@ def apply_hf_endpoint(hf_endpoint: Optional[str]) -> None:
         pass
 
 
-def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
+def fill_transparent_holes(img_rgba: Image.Image, use_ns: bool = False) -> Image.Image:
     arr = np.array(img_rgba.convert("RGBA"))
     alpha = arr[:, :, 3]
     opaque = alpha > 16
@@ -92,11 +98,12 @@ def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
     try:
         import cv2
 
+        flag = cv2.INPAINT_NS if use_ns else cv2.INPAINT_TELEA
         inpainted_bgr = cv2.inpaint(
             cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
             hole_mask,
-            inpaintRadius=5,
-            flags=cv2.INPAINT_TELEA,
+            inpaintRadius=6 if use_ns else 5,
+            flags=flag,
         )
         return Image.fromarray(cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB), mode="RGB")
     except Exception:
@@ -107,6 +114,12 @@ def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
         )
         rgb[~opaque] = mean_color
         return Image.fromarray(rgb, mode="RGB")
+
+
+def dilate_mask_l(mask_l: Image.Image, radius_px: int) -> Image.Image:
+    if radius_px <= 0:
+        return mask_l
+    return mask_l.filter(ImageFilter.MaxFilter(size=radius_px * 2 + 1))
 
 
 def extract_mask_l(mask_b64: Optional[str], img_rgba: Image.Image, target_size) -> Image.Image:
@@ -292,6 +305,10 @@ class EditReq(BaseModel):
     prompt: str = ""
     image_b64: str
     mask_b64: Optional[str] = None
+    references_b64: Optional[List[str]] = None
+    seed: Optional[int] = None
+    strength: Optional[float] = None
+    negative_prompt: str = ""
     count: int = 1
     quality: str = "auto"
     hf_endpoint: Optional[str] = None
@@ -337,6 +354,10 @@ def unload_model():
 
 @app.post("/edit")
 def edit_images(req: EditReq):
+    if req.backend == "diffusers-flux":
+        raise HTTPException(status_code=400, detail="FLUX.1-schnell 仅支持文生图，请切换至 SDXL 或 RealVisXL Inpaint。")
+    if req.references_b64 and req.backend != "diffusers-inpaint":
+        raise HTTPException(status_code=400, detail="此模型不支持参考图，请切换至 SDXL 或 RealVisXL Inpaint。")
     try:
         ensure_loaded(req.model_id, req.repo_id, req.backend, req.hf_endpoint, req.low_vram_offload)
         img_rgba = Image.open(io.BytesIO(base64.b64decode(req.image_b64))).convert("RGBA")
@@ -358,45 +379,64 @@ def edit_images(req: EditReq):
 
         outputs: List[str] = []
         n = max(1, min(4, int(req.count)))
-        for _ in range(n):
+        references = [base64.b64decode(item) for item in req.references_b64 or []]
+        init_rgb, mask_l = add_reference_context(init_rgb, mask_l, references)
+        lama_variants = [
+            (512, 0, 3, False),
+            (640, 3, 4, True),
+            (768, 5, 5, False),
+            (384, 7, 6, True),
+        ]
+        for idx in range(n):
+            var_seed = req.seed + idx if req.seed is not None else secrets.randbelow(2**31 - 1)
             if _loaded_backend == "lama":
-                lama_scale = min(1.0, 512 / max(tw, th))
+                lama_max, dilate_px, blur_px, use_ns = lama_variants[idx % len(lama_variants)]
+                var_init_rgb = (
+                    fill_transparent_holes(img_rgba, use_ns=True).resize((tw, th), Image.Resampling.LANCZOS)
+                    if use_ns
+                    else init_rgb
+                )
+                var_mask = dilate_mask_l(mask_l, dilate_px)
+                lama_scale = min(1.0, lama_max / max(tw, th))
                 lw, lh = align8(int(tw * lama_scale)), align8(int(th * lama_scale))
-                small_img = init_rgb.resize((lw, lh), Image.Resampling.LANCZOS)
-                small_mask = mask_l.resize((lw, lh), Image.Resampling.NEAREST)
+                small_img = var_init_rgb.resize((lw, lh), Image.Resampling.LANCZOS)
+                small_mask = var_mask.resize((lw, lh), Image.Resampling.NEAREST)
                 lama_out = _loaded_engine(small_img, small_mask).resize((tw, th), Image.Resampling.LANCZOS)
-                soft_mask = mask_l.filter(ImageFilter.GaussianBlur(radius=3))
-                out_img = Image.composite(lama_out, init_rgb, soft_mask)
+                soft_mask = var_mask.filter(ImageFilter.GaussianBlur(radius=blur_px))
+                out_img = Image.composite(lama_out, var_init_rgb, soft_mask)
             elif _loaded_backend == "diffusers-qwen":
+                import torch
+
+                gen = torch.Generator(device="cpu").manual_seed(var_seed)
                 steps = 16 if req.quality == "low" else (28 if req.quality == "high" else 22)
                 out_img = _loaded_engine(
                     image=init_rgb,
+                    negative_prompt=req.negative_prompt or None,
                     prompt=req.prompt.strip() or "自然补全背景，保持光影一致",
                     num_inference_steps=steps,
-                ).images[0]
-            elif _loaded_backend == "diffusers-flux":
-                out_img = _loaded_engine(
-                    prompt=req.prompt.strip() or "clean natural seamless background, photorealistic",
-                    width=tw,
-                    height=th,
-                    num_inference_steps=4,
-                    guidance_scale=0.0,
+                    generator=gen,
                 ).images[0]
             else:
+                import torch
+
+                gen = torch.Generator(device="cpu").manual_seed(var_seed)
                 steps = 16 if req.quality == "low" else (28 if req.quality == "high" else 22)
-                strength = 0.45 if is_full else 0.95
+                strength = req.strength if req.strength is not None else (0.45 if is_full else 0.95)
                 out_img = _loaded_engine(
                     prompt=req.prompt.strip() or "clean natural background, seamless photorealistic texture",
-                    negative_prompt="blurry, artifact, watermark, dark stain, leftover object, distorted",
+                    negative_prompt=req.negative_prompt.strip() or "blurry, artifact, watermark, dark stain, leftover object, distorted",
                     image=init_rgb,
                     mask_image=mask_l,
-                    width=tw,
-                    height=th,
+                    width=init_rgb.width,
+                    height=init_rgb.height,
                     num_inference_steps=steps,
                     guidance_scale=7.5,
                     strength=strength,
+                    generator=gen,
                 ).images[0]
 
+            if references:
+                out_img = out_img.crop((0, 0, tw, th))
             buf = io.BytesIO()
             out_img.save(buf, format="PNG")
             outputs.append(base64.b64encode(buf.getvalue()).decode("ascii"))

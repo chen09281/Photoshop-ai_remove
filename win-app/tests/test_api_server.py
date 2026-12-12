@@ -73,3 +73,60 @@ def test_api_endpoints_and_auth():
     assert r_gen.status_code == 200
     assert len(r_gen.json()["data"]) == 1
     assert len(logs) == 2
+
+
+def test_edit_parameters_and_multiple_references():
+    class SpyEngine(FakeEngine):
+        def edit_images(self, **kwargs):
+            self.received = kwargs
+            return super().edit_images(**kwargs)
+
+    engine = SpyEngine()
+    client = TestClient(create_api_app(lambda: AppConfig(api_key=""), engine))
+    response = client.post(
+        "/v1/images/edits",
+        files=[
+            ("image", ("base.png", engine._sample_png(), "image/png")),
+            ("reference_images", ("a.jpg", b"a", "image/jpeg")),
+            ("reference_images", ("b.webp", b"b", "image/webp")),
+        ],
+        data={"model": "sdxl-inpaint", "n": "2", "seed": "0", "strength": "0.55", "negative_prompt": "blur"},
+    )
+    assert response.status_code == 200
+    assert [item["seed"] for item in response.json()["data"]] == [0, 1]
+    assert engine.received["seed"] == 0
+    assert engine.received["strength"] == 0.55
+    assert engine.received["negative_prompt"] == "blur"
+    assert engine.received["reference_images"] == [b"a", b"b"]
+
+
+def test_inference_does_not_block_api_loop():
+    import asyncio
+    import threading
+    import httpx
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowEngine(FakeEngine):
+        def edit_images(self, **kwargs):
+            started.set()
+            if not release.wait(3):
+                raise RuntimeError("model list was blocked by inference")
+            return super().edit_images(**kwargs)
+
+    async def scenario():
+        engine = SlowEngine()
+        app = create_api_app(lambda: AppConfig(api_key=""), engine)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            task = asyncio.create_task(client.post(
+                "/v1/images/edits", files={"image": ("base.png", engine._sample_png(), "image/png")}
+            ))
+            try:
+                assert await asyncio.to_thread(started.wait, 2)
+                assert (await client.get("/v1/models")).status_code == 200
+            finally:
+                release.set()
+            assert (await task).status_code == 200
+
+    asyncio.run(scenario())

@@ -65,6 +65,8 @@ public struct MainWindowView: View {
                     switch state.selectedTab {
                     case .dashboard:
                         DashboardView(state: state)
+                    case .apiHub:
+                        APIConfigHubView(state: state)
                     case .models:
                         ModelLibraryView(state: state)
                     case .playground:

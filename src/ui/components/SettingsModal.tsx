@@ -1,9 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { readClipboardText } from '../../ps/clipboard';
-import { pickJsonFile } from '../../ps/filePicker';
+import { pickJsonFile, saveJsonFile } from '../../ps/filePicker';
+import { normalizeBaseUrl } from '../../providers/utils';
 import { createProvider } from '../../providers/registry';
 import { useConfigStore } from '../../store/useConfigStore';
 import type { AllProvidersConfig, ProviderHealthResult, ProviderKind } from '../../types/provider';
+import { normalizeClipboardConfig, parseAndMergePluginConfig, serializePluginConfig } from '../../utils/configExchange';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -41,6 +43,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const [cloudModelsMap, setCloudModelsMap] = useState<
     Partial<Record<'nano-banana' | 'openai-image' | 'localgen-studio', string[]>>
   >({});
+  const [syncingApp, setSyncingApp] = useState(false);
+  const [exchangeMsg, setExchangeMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const nanoBaseUrlRef = useRef<HTMLTextAreaElement | null>(null);
   const nanoModelRef = useRef<HTMLInputElement | null>(null);
@@ -156,21 +160,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     setTesting('localgen-studio');
     try {
       const latest = collectLatestDraft();
-      const candidateBase = latest.localgenStudio.baseUrl || 'http://127.0.0.1:8788';
+      const candidateBase = normalizeBaseUrl(latest.localgenStudio.baseUrl || 'http://127.0.0.1:8788');
       const candidateKey = latest.localgenStudio.apiKey || 'sk-localgen-m4';
 
-      // 先请求 /health 获取本机 App 实时激活模型与内存信息
-      let detectedActiveModel = 'lama-cleaner';
+      let detectedActiveModel = '';
       let memInfo = '';
       try {
-        const hRes = await fetch(`${candidateBase.replace(/\/+$/, '')}/health`);
+        const hRes = await fetch(`${candidateBase}/health`);
         if (hRes.ok) {
           const hJson = (await hRes.json()) as {
             active_model?: string;
             memory_used_gb?: number;
             memory_total_gb?: number;
           };
-          if (hJson.active_model) detectedActiveModel = hJson.active_model;
+          if (hJson.active_model) detectedActiveModel = hJson.active_model.trim();
           if (hJson.memory_used_gb && hJson.memory_total_gb) {
             memInfo = ` · 内存 ${hJson.memory_used_gb}/${hJson.memory_total_gb} GB`;
           }
@@ -179,16 +182,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         // 继续通过 provider.testConnection 给出标准诊断
       }
 
+      const resolvedModel = detectedActiveModel || latest.localgenStudio.model || 'lama-cleaner';
       const nextDraft: AllProvidersConfig = {
         ...latest,
         localgenStudio: {
           ...latest.localgenStudio,
           baseUrl: candidateBase,
           apiKey: candidateKey,
-          model: latest.localgenStudio.model || detectedActiveModel,
+          model: resolvedModel,
         },
       };
       setDraft(nextDraft);
+      if (localgenBaseUrlRef.current) localgenBaseUrlRef.current.value = candidateBase;
+      if (localgenKeyRef.current) localgenKeyRef.current.value = candidateKey;
+      if (localgenModelRef.current) localgenModelRef.current.value = resolvedModel;
 
       const provider = createProvider('localgen-studio', nextDraft);
       const res = await provider.testConnection();
@@ -200,7 +207,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           ...prev,
           'localgen-studio': {
             ...res,
-            message: `已识别本机 LocalGen Studio (${detectedActiveModel}${memInfo})`,
+            message: `已识别本机 LocalGen Studio (${resolvedModel}${memInfo})`,
           },
         }));
       } else {
@@ -256,6 +263,112 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     setTab(nextTab);
   };
 
+  const applyMergedConfig = (next: AllProvidersConfig, summary: string) => {
+    setDraft(next);
+    replaceConfig(next);
+    if (nanoBaseUrlRef.current) nanoBaseUrlRef.current.value = next.nanoBanana.baseUrl;
+    if (nanoModelRef.current) nanoModelRef.current.value = next.nanoBanana.model;
+    if (nanoKeyRef.current) nanoKeyRef.current.value = next.nanoBanana.apiKey;
+    if (openaiBaseUrlRef.current) openaiBaseUrlRef.current.value = next.openaiImage.baseUrl;
+    if (openaiModelRef.current) openaiModelRef.current.value = next.openaiImage.model;
+    if (openaiKeyRef.current) openaiKeyRef.current.value = next.openaiImage.apiKey;
+    if (openaiHeadersRef.current) openaiHeadersRef.current.value = next.openaiImage.customHeadersJson;
+    if (localgenBaseUrlRef.current) localgenBaseUrlRef.current.value = next.localgenStudio.baseUrl;
+    if (localgenModelRef.current) localgenModelRef.current.value = next.localgenStudio.model;
+    if (localgenKeyRef.current) localgenKeyRef.current.value = next.localgenStudio.apiKey;
+    if (comfyBaseUrlRef.current) comfyBaseUrlRef.current.value = next.comfyui.baseUrl;
+    if (sdBaseUrlRef.current) sdBaseUrlRef.current.value = next.sdWebui.baseUrl;
+    setEditingNanoKey(!next.nanoBanana.apiKey);
+    setEditingOpenAIKey(!next.openaiImage.apiKey);
+    setExchangeMsg({ ok: true, text: summary });
+  };
+
+  const handleSyncFromDesktopApp = async () => {
+    const latest = collectLatestDraft();
+    const base = normalizeBaseUrl(latest.localgenStudio.baseUrl || 'http://127.0.0.1:8788');
+    const key = (latest.localgenStudio.apiKey || 'sk-localgen-m4').trim();
+    setSyncingApp(true);
+    setExchangeMsg(null);
+    try {
+      const headers: Record<string, string> = {};
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const res = await fetch(`${base}/v1/ps-plugin/config`, { method: 'GET', headers });
+      if (!res.ok) {
+        if (res.status === 403) {
+          throw new Error(
+            '桌面端已禁止通过局域网/隧道远程同步云端密钥，请在桌面端点击「一键导出插件配置」后再在此处「导入 JSON」'
+          );
+        }
+        const body = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${body ? ` · ${body.slice(0, 80)}` : ''}`);
+      }
+      const rawText = await res.text();
+      const { merged, summary } = parseAndMergePluginConfig(rawText, latest, {
+        syncedFromUrl: base,
+      });
+      applyMergedConfig(merged, `已从桌面 App 同步：${summary}`);
+    } catch (err) {
+      setExchangeMsg({
+        ok: false,
+        text: `同步失败（请确认 LocalGen Studio 桌面端已启动）：${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      setSyncingApp(false);
+    }
+  };
+
+  const handleImportConfigFile = async () => {
+    setExchangeMsg(null);
+    try {
+      const picked = await pickJsonFile();
+      if (!picked) return;
+      const latest = collectLatestDraft();
+      const { merged, summary } = parseAndMergePluginConfig(picked.text, latest);
+      applyMergedConfig(merged, `已导入 ${picked.name}：${summary}`);
+    } catch (err) {
+      setExchangeMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : '导入 JSON 配置失败',
+      });
+    }
+  };
+
+  const handleImportConfigClipboard = async () => {
+    setExchangeMsg(null);
+    try {
+      const text = (await readClipboardText()).trim();
+      if (!text) {
+        setExchangeMsg({ ok: false, text: '剪贴板为空，请先在 LocalGen Studio 点击「复制插件配置」' });
+        return;
+      }
+      const latest = collectLatestDraft();
+      const { merged, summary } = parseAndMergePluginConfig(normalizeClipboardConfig(text), latest);
+      applyMergedConfig(merged, `已从剪贴板导入：${summary}`);
+    } catch (err) {
+      setExchangeMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : '剪贴板内容不是有效的插件配置 JSON',
+      });
+    }
+  };
+
+  const handleExportConfigFile = async () => {
+    setExchangeMsg(null);
+    try {
+      const latest = collectLatestDraft();
+      const jsonText = serializePluginConfig(latest, { includeApiKeys: true });
+      const savedName = await saveJsonFile('ps-ai-genfill-config.json', jsonText);
+      if (savedName) {
+        setExchangeMsg({ ok: true, text: `已导出配置到 ${savedName}` });
+      }
+    } catch (err) {
+      setExchangeMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : '导出配置失败',
+      });
+    }
+  };
+
   return (
     <div className="settings-shell">
       {/* 顶部返回栏 */}
@@ -290,6 +403,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
 
       {/* 配置内容区 */}
       <div className="panel-body">
+        {/* 快捷配置同步与导入导出卡片 */}
+        <div className="card" style={{ marginBottom: 10 }}>
+          <div className="section-header" style={{ marginBottom: 6 }}>
+            <span style={{ color: '#f0f0f0' }}>快捷配置同步（LocalGen Studio）</span>
+          </div>
+          <div className="row-auto" style={{ flexWrap: 'wrap', gap: 6 }}>
+            <div
+              role="button"
+              tabIndex={0}
+              className={`uxp-btn uxp-btn-sm ${syncingApp ? 'disabled' : ''}`}
+              style={{ background: '#1f6feb', borderColor: '#388bfd', color: '#ffffff' }}
+              onClick={() => void handleSyncFromDesktopApp()}
+            >
+              {syncingApp ? '同步中...' : '从 App 一键同步'}
+            </div>
+            <div
+              role="button"
+              tabIndex={0}
+              className="uxp-btn uxp-btn-sm"
+              onClick={() => void handleImportConfigFile()}
+            >
+              导入 JSON
+            </div>
+            <div
+              role="button"
+              tabIndex={0}
+              className="uxp-btn uxp-btn-sm"
+              onClick={() => void handleImportConfigClipboard()}
+            >
+              粘贴配置码
+            </div>
+            <div
+              role="button"
+              tabIndex={0}
+              className="uxp-btn uxp-btn-sm"
+              onClick={() => void handleExportConfigFile()}
+            >
+              导出 JSON
+            </div>
+          </div>
+          {exchangeMsg && (
+            <div className={`health-msg ${exchangeMsg.ok ? 'ok' : 'fail'}`} style={{ marginTop: 6 }}>
+              {exchangeMsg.text}
+            </div>
+          )}
+        </div>
+
         {tab === 'cloud' ? (
           <>
             {/* Nano Banana 卡片 */}

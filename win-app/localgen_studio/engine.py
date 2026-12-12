@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from .env_manager import resolve_ai_python
+from .resources.worker.reference_context import add_reference_context
 from .models_catalog import LocalModelSpec, get_model_by_id
 
 
@@ -114,7 +116,7 @@ def align8(val: int) -> int:
     return max(64, (val // 8) * 8)
 
 
-def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
+def fill_transparent_holes(img_rgba: Image.Image, use_ns: bool = False) -> Image.Image:
     """用 OpenCV 紧邻边界像素平滑预填充透明选区，避免远处无关颜色串入洞内"""
     arr = np.array(img_rgba.convert("RGBA"))
     alpha = arr[:, :, 3]
@@ -127,11 +129,12 @@ def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
     try:
         import cv2
 
+        flag = cv2.INPAINT_NS if use_ns else cv2.INPAINT_TELEA
         inpainted_bgr = cv2.inpaint(
             cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
             hole_mask,
-            inpaintRadius=5,
-            flags=cv2.INPAINT_TELEA,
+            inpaintRadius=6 if use_ns else 5,
+            flags=flag,
         )
         return Image.fromarray(cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB), mode="RGB")
     except Exception:
@@ -142,6 +145,12 @@ def fill_transparent_holes(img_rgba: Image.Image) -> Image.Image:
         )
         rgb[~opaque] = mean_color
         return Image.fromarray(rgb, mode="RGB")
+
+
+def dilate_mask_l(mask_l: Image.Image, radius_px: int) -> Image.Image:
+    if radius_px <= 0:
+        return mask_l
+    return mask_l.filter(ImageFilter.MaxFilter(size=radius_px * 2 + 1))
 
 
 def extract_mask_l(
@@ -367,12 +376,15 @@ class InferenceEngine:
             self._emit("已释放显存与内存")
 
     def check_idle_unload(self, idle_minutes: int) -> bool:
-        if idle_minutes <= 0 or not self._loaded_model_id:
+        if idle_minutes <= 0 or not self._lock.acquire(blocking=False):
             return False
-        if self._last_used_ts > 0 and (time.time() - self._last_used_ts) >= idle_minutes * 60:
-            self.unload()
-            return True
-        return False
+        try:
+            if self._loaded_model_id and 0 < self._last_used_ts <= time.time() - idle_minutes * 60:
+                self.unload()
+                return True
+            return False
+        finally:
+            self._lock.release()
 
     def load_model(
         self,
@@ -503,12 +515,24 @@ class InferenceEngine:
         quality: str = "auto",
         hf_endpoint: Optional[str] = None,
         low_vram_offload: bool = True,
+        strength: Optional[float] = None,
+        seed: Optional[int] = None,
+        negative_prompt: str = "",
+        reference_images: Optional[List[bytes]] = None,
     ) -> List[bytes]:
+        spec = get_model_by_id(model_id)
+        if not spec:
+            raise ValueError(f"未知本地模型 ID: {model_id}")
+        if spec.backend == "diffusers-flux":
+            raise ValueError("FLUX.1-schnell 为纯文生图底模，不支持修图，请切换至 SDXL 或 RealVisXL Inpaint。")
+        if reference_images and spec.backend != "diffusers-inpaint":
+            raise ValueError("此模型不支持参考图，请切换至 SDXL 或 RealVisXL Inpaint。")
+        if spec.backend == "lama" and (seed is not None or negative_prompt or strength is not None):
+            raise ValueError("LaMa 不支持随机种子、负向提示词或重绘强度。")
+        if spec.backend == "diffusers-qwen" and strength is not None:
+            raise ValueError("当前 Qwen 模型不支持重绘强度。")
         with self._lock:
             if self._use_external_worker():
-                spec = get_model_by_id(model_id)
-                if not spec:
-                    raise ValueError(f"未知本地模型 ID: {model_id}")
                 self._worker.ensure_running(hf_endpoint=hf_endpoint)
                 resp = self._worker.post_json(
                     "/edit",
@@ -521,6 +545,10 @@ class InferenceEngine:
                         "mask_b64": base64.b64encode(mask_bytes).decode("ascii") if mask_bytes else None,
                         "count": int(count),
                         "quality": quality,
+                        "strength": strength,
+                        "seed": seed,
+                        "negative_prompt": negative_prompt,
+                        "references_b64": [base64.b64encode(ref).decode("ascii") for ref in reference_images or []],
                         "hf_endpoint": hf_endpoint,
                         "low_vram_offload": low_vram_offload,
                     },
@@ -543,6 +571,7 @@ class InferenceEngine:
             init_rgb = fill_transparent_holes(img_rgba).resize((tw, th), Image.Resampling.LANCZOS)
             mask_l = extract_mask_l(mask_bytes, img_rgba, (tw, th))
             is_full_image_edit = compute_mask_coverage(mask_l) > 0.95
+            init_rgb, mask_l = add_reference_context(init_rgb, mask_l, reference_images)
 
             if spec.backend == "lama" and is_full_image_edit:
                 raise ValueError(
@@ -553,52 +582,67 @@ class InferenceEngine:
 
             n = max(1, min(4, int(count)))
             results: List[bytes] = []
+            lama_variants = [
+                (512, 0, 3, False),
+                (640, 3, 4, True),
+                (768, 5, 5, False),
+                (384, 7, 6, True),
+            ]
 
-            for _ in range(n):
+            for idx in range(n):
+                var_seed = seed + idx if seed is not None else secrets.randbelow(2**31 - 1)
                 if spec.backend == "lama":
-                    lama_max = 512
+                    lama_max, dilate_px, blur_px, use_ns = lama_variants[idx % len(lama_variants)]
+                    var_init_rgb = (
+                        fill_transparent_holes(img_rgba, use_ns=True).resize((tw, th), Image.Resampling.LANCZOS)
+                        if use_ns
+                        else init_rgb
+                    )
+                    var_mask = dilate_mask_l(mask_l, dilate_px)
                     lama_scale = min(1.0, lama_max / max(tw, th))
                     lw = align8(int(tw * lama_scale))
                     lh = align8(int(th * lama_scale))
-                    small_img = init_rgb.resize((lw, lh), Image.Resampling.LANCZOS)
-                    small_mask = mask_l.resize((lw, lh), Image.Resampling.NEAREST)
+                    small_img = var_init_rgb.resize((lw, lh), Image.Resampling.LANCZOS)
+                    small_mask = var_mask.resize((lw, lh), Image.Resampling.NEAREST)
                     lama_out = self._pipeline(small_img, small_mask).resize((tw, th), Image.Resampling.LANCZOS)
-                    soft_mask = mask_l.filter(ImageFilter.GaussianBlur(radius=3))
-                    out_img = Image.composite(lama_out, init_rgb, soft_mask)
+                    soft_mask = var_mask.filter(ImageFilter.GaussianBlur(radius=blur_px))
+                    out_img = Image.composite(lama_out, var_init_rgb, soft_mask)
                 elif spec.backend == "diffusers-qwen":
+                    import torch
+
+                    gen = torch.Generator(device="cpu").manual_seed(var_seed)
                     steps = 16 if quality == "low" else (28 if quality == "high" else 22)
                     clean_prompt = prompt.strip() or "自然补全背景，保持光影一致"
                     out_img = self._pipeline(
                         image=init_rgb,
                         prompt=clean_prompt,
+                        negative_prompt=negative_prompt or None,
                         num_inference_steps=steps,
-                    ).images[0]
-                elif spec.backend == "diffusers-flux":
-                    clean_prompt = prompt.strip() or "clean natural seamless background, photorealistic"
-                    out_img = self._pipeline(
-                        prompt=clean_prompt,
-                        width=tw,
-                        height=th,
-                        num_inference_steps=4,
-                        guidance_scale=0.0,
+                        generator=gen,
                     ).images[0]
                 else:
+                    import torch
+
+                    gen = torch.Generator(device="cpu").manual_seed(var_seed)
                     steps = 16 if quality == "low" else (28 if quality == "high" else 22)
                     clean_prompt = prompt.strip() or "clean natural background, seamless photorealistic texture"
-                    neg = "blurry, artifact, watermark, dark stain, leftover object, distorted"
-                    strength = resolve_edit_strength(is_full_image_edit)
+                    neg = negative_prompt.strip() or "blurry, artifact, watermark, dark stain, leftover object, distorted"
+                    denoise = strength if strength is not None else resolve_edit_strength(is_full_image_edit)
                     out_img = self._pipeline(
                         prompt=clean_prompt,
                         negative_prompt=neg,
                         image=init_rgb,
                         mask_image=mask_l,
-                        width=tw,
-                        height=th,
+                        width=init_rgb.width,
+                        height=init_rgb.height,
                         num_inference_steps=steps,
                         guidance_scale=7.5,
-                        strength=strength,
+                        strength=denoise,
+                        generator=gen,
                     ).images[0]
 
+                if reference_images:
+                    out_img = out_img.crop((0, 0, tw, th))
                 buf = io.BytesIO()
                 out_img.save(buf, format="PNG")
                 results.append(buf.getvalue())

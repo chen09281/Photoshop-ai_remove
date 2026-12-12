@@ -4,7 +4,7 @@ import { useAppStore } from '../../store/useAppStore';
 export const VariationGrid: React.FC = () => {
   const groups = useAppStore((s) => s.groups);
   const activeGroupId = useAppStore((s) => s.activeGroupId);
-  const isGenerating = useAppStore((s) => s.isGenerating);
+  const busy = useAppStore((s) => s.isGenerating || s.isChangingVariation);
   const selectVariation = useAppStore((s) => s.selectVariation);
   const deleteVariation = useAppStore((s) => s.deleteVariation);
   const selectGroup = useAppStore((s) => s.selectGroup);
@@ -32,8 +32,9 @@ export const VariationGrid: React.FC = () => {
   );
   const total = activeGroup.variations.length;
 
+  const locked = busy || activeGroup.documentId === undefined;
   const stepVariation = (delta: number) => {
-    if (total <= 1) return;
+    if (locked || total <= 1) return;
     const nextIdx = (activeIndex + delta + total) % total;
     void selectVariation(activeGroup.id, activeGroup.variations[nextIdx].id);
   };
@@ -47,7 +48,7 @@ export const VariationGrid: React.FC = () => {
         <div className="row-auto">
           <div
             role="button"
-            className={`uxp-btn uxp-btn-icon mr-4 ${total <= 1 ? 'disabled' : ''}`}
+            className={`uxp-btn uxp-btn-icon mr-4 ${locked || total <= 1 ? 'disabled' : ''}`}
             onClick={() => stepVariation(-1)}
             title="上一个变体"
           >
@@ -55,7 +56,7 @@ export const VariationGrid: React.FC = () => {
           </div>
           <div
             role="button"
-            className={`uxp-btn uxp-btn-icon mr-4 ${total <= 1 ? 'disabled' : ''}`}
+            className={`uxp-btn uxp-btn-icon mr-4 ${locked || total <= 1 ? 'disabled' : ''}`}
             onClick={() => stepVariation(1)}
             title="下一个变体"
           >
@@ -63,8 +64,8 @@ export const VariationGrid: React.FC = () => {
           </div>
           <div
             role="button"
-            className={`uxp-btn uxp-btn-icon ${isGenerating ? 'disabled' : ''}`}
-            onClick={() => !isGenerating && void runGeneration(true)}
+            className={`uxp-btn uxp-btn-icon ${locked ? 'disabled' : ''}`}
+            onClick={() => !locked && void runGeneration(true)}
             title="在当前生成组中追加新变体"
           >
             +
@@ -76,6 +77,7 @@ export const VariationGrid: React.FC = () => {
         <div className="mb-8">
           <select
             className="uxp-select"
+            disabled={busy}
             value={activeGroup.id}
             onChange={(e) => selectGroup(e.target.value)}
           >
@@ -88,7 +90,10 @@ export const VariationGrid: React.FC = () => {
         </div>
       )}
 
-      <div className="variation-grid">
+      {activeGroup.documentId === undefined && (
+        <div className="empty-hint">旧记录缺少文档信息，仅可预览。请重新生成。</div>
+      )}
+      <div className="variation-grid" aria-disabled={locked}>
         {activeGroup.variations.map((item, idx) => {
           const isActive = item.id === activeGroup.activeVariationId;
           const isThird = (idx + 1) % 3 === 0;
@@ -96,18 +101,19 @@ export const VariationGrid: React.FC = () => {
             <div
               key={item.id}
               className={`variation-card ${isActive ? 'active' : ''} ${isThird ? 'third' : ''}`}
-              onClick={() => void selectVariation(activeGroup.id, item.id)}
-              title={`变体 #${idx + 1}${item.seed ? ` · Seed ${item.seed}` : ''}`}
+              onClick={() => !locked && void selectVariation(activeGroup.id, item.id)}
+              title={`变体 #${idx + 1}${item.seed !== undefined ? ` · Seed ${item.seed}` : ''}`}
             >
               <img src={item.thumbnailDataUrl} alt={`变体 ${idx + 1}`} />
               {isActive && <div className="variation-badge">✓</div>}
               <div
                 role="button"
                 className="variation-delete"
+                style={locked ? { display: 'none' } : undefined}
                 title="删除此变体图层"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void deleteVariation(activeGroup.id, item.id);
+                  if (!locked) void deleteVariation(activeGroup.id, item.id);
                 }}
               >
                 ×

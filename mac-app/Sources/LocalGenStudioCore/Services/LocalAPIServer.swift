@@ -6,6 +6,10 @@ public struct ImageEditRequestPayload: Sendable {
     public let prompt: String
     public let imageData: Data
     public let maskData: Data?
+    public let referenceImages: [Data]
+    public let strength: Double?
+    public let seed: Int?
+    public let negativePrompt: String
     public let count: Int
     public let quality: String
     public let size: String
@@ -17,12 +21,20 @@ public struct ImageEditRequestPayload: Sendable {
         maskData: Data?,
         count: Int,
         quality: String,
-        size: String
+        size: String,
+        referenceImages: [Data] = [],
+        strength: Double? = nil,
+        seed: Int? = nil,
+        negativePrompt: String = ""
     ) {
         self.modelId = modelId
         self.prompt = prompt
         self.imageData = imageData
         self.maskData = maskData
+        self.referenceImages = referenceImages
+        self.strength = strength
+        self.seed = seed
+        self.negativePrompt = negativePrompt
         self.count = count
         self.quality = quality
         self.size = size
@@ -50,6 +62,13 @@ public protocol LocalAPIHandler: AnyObject, Sendable {
     func handleImageEdit(_ request: ImageEditRequestPayload) async throws -> [Data]
     func handleImageGenerate(_ request: ImageGenerateRequestPayload) async throws -> [Data]
     func recordLog(_ entry: APILogEntry) async
+    func psPluginConfigJSON() async -> Data
+}
+
+public extension LocalAPIHandler {
+    func psPluginConfigJSON() async -> Data {
+        Data("{\"schema\":\"ps-ai-genfill-config-v1\",\"config\":{}}".utf8)
+    }
 }
 
 /// 基于 macOS 原生 Network.framework 的零依赖 OpenAI 兼容 HTTP API 网关
@@ -259,6 +278,32 @@ public final class LocalAPIServer: @unchecked Sendable {
             return
         }
 
+        // GET /v1/ps-plugin/config（仅允许本机回环直连，防止局域网/隧道访客读取云端 API Key）
+        if request.method == "GET" && request.path == "/v1/ps-plugin/config" {
+            if !Self.isLoopbackDirectConnection(connection: connection, headers: request.headers) {
+                sendJSON(
+                    on: connection,
+                    status: 403,
+                    payload: [
+                        "error": [
+                            "code": "FORBIDDEN_REMOTE_CONFIG_ACCESS",
+                            "message": "Configuration sync is restricted to localhost direct connections only."
+                        ]
+                    ]
+                )
+                return
+            }
+            let body = await handler.psPluginConfigJSON()
+            sendRaw(
+                on: connection,
+                status: 200,
+                statusText: "OK",
+                contentType: "application/json; charset=utf-8",
+                body: body
+            )
+            return
+        }
+
         // POST /v1/images/edits
         if request.method == "POST" && request.path == "/v1/images/edits" {
             let started = Date()
@@ -280,6 +325,30 @@ public final class LocalAPIServer: @unchecked Sendable {
             let quality = form.field("quality") ?? "auto"
             let size = form.field("size") ?? "1024x1024"
             let maskData = form.file("mask")?.data
+            let references = form.parts.filter { $0.name == "reference_images" }.map(\.data)
+            let strength = form.field("strength").flatMap(Double.init)
+            let seed = form.field("seed").flatMap(Int.init)
+            let negativePrompt = form.field("negative_prompt") ?? ""
+            let isQwen = modelId.hasPrefix("qwen-image-edit")
+            let isLama = modelId == "lama-cleaner"
+            var invalid: String?
+            if form.field("strength") != nil && strength.map({ $0 > 0 && $0 <= 1 }) != true {
+                invalid = "重绘强度必须大于 0 且不超过 1"
+            } else if form.field("seed") != nil && seed.map({ (0...9_007_199_254_740_988).contains($0) }) != true {
+                invalid = "随机种子必须是有效的非负整数"
+            } else if references.count > 4 {
+                invalid = "最多支持 4 张参考图"
+            } else if (isLama || isQwen) && !references.isEmpty {
+                invalid = "此模型不支持参考图，请切换至 SDXL 或 RealVisXL Inpaint。"
+            } else if isLama && (seed != nil || strength != nil || !negativePrompt.isEmpty) {
+                invalid = "LaMa 不支持随机种子、负向提示词或重绘强度。"
+            } else if isQwen && strength != nil {
+                invalid = "当前 Qwen 模型不支持重绘强度。"
+            }
+            if let invalid {
+                sendJSON(on: connection, status: 400, payload: ["error": ["message": invalid]])
+                return
+            }
 
             let payload = ImageEditRequestPayload(
                 modelId: modelId,
@@ -288,13 +357,21 @@ public final class LocalAPIServer: @unchecked Sendable {
                 maskData: maskData,
                 count: n,
                 quality: quality,
-                size: size
+                size: size,
+                referenceImages: references,
+                strength: strength,
+                seed: seed,
+                negativePrompt: negativePrompt
             )
 
             do {
                 let images = try await handler.handleImageEdit(payload)
                 let duration = Date().timeIntervalSince(started)
-                let dataArray = images.map { ["b64_json": $0.base64EncodedString()] }
+                let dataArray = images.enumerated().map { index, image -> [String: Any] in
+                    var item: [String: Any] = ["b64_json": image.base64EncodedString()]
+                    if let seed { item["seed"] = seed + index }
+                    return item
+                }
                 await handler.recordLog(
                     APILogEntry(
                         endpoint: "/v1/images/edits",
@@ -404,6 +481,7 @@ public final class LocalAPIServer: @unchecked Sendable {
         case 200: statusText = "OK"
         case 400: statusText = "Bad Request"
         case 401: statusText = "Unauthorized"
+        case 403: statusText = "Forbidden"
         case 404: statusText = "Not Found"
         case 413: statusText = "Payload Too Large"
         case 503: statusText = "Service Unavailable"
@@ -433,6 +511,38 @@ public final class LocalAPIServer: @unchecked Sendable {
         connection.send(content: packet, completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    static func isLoopbackDirectConnection(connection: NWConnection, headers: [String: String]) -> Bool {
+        let proxyHeaders = ["x-forwarded-for", "cf-connecting-ip", "x-real-ip", "forwarded", "true-client-ip"]
+        for key in proxyHeaders {
+            if let val = headers[key], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return false
+            }
+        }
+        guard case let .hostPort(host, _) = connection.endpoint else {
+            return false
+        }
+        switch host {
+        case .ipv4(let addr):
+            let raw = addr.rawValue
+            return raw.count == 4 && raw[0] == 127
+        case .ipv6(let addr):
+            let raw = addr.rawValue
+            if raw.count == 16 {
+                let isLoopbackV6 = raw.prefix(15).allSatisfy { $0 == 0 } && raw[15] == 1
+                let isMappedLoopbackV4 =
+                    raw.prefix(10).allSatisfy { $0 == 0 } &&
+                    raw[10] == 0xff && raw[11] == 0xff && raw[12] == 127
+                return isLoopbackV6 || isMappedLoopbackV4
+            }
+            return false
+        case .name(let hostname, _):
+            let lower = hostname.lowercased()
+            return lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
+        @unknown default:
+            return false
+        }
     }
 }
 

@@ -42,8 +42,10 @@ from ..env_manager import EnvCheckResult, check_ai_environment, install_missing_
 from ..hardware import HardwareSnapshot, capture_hardware_snapshot
 from ..mirrors import HF_MIRRORS, pick_fastest_mirror
 from ..models_catalog import BUILTIN_MODELS, LocalModelSpec
+from ..plugin_config_hub import PSPluginConfigProfile, PluginProfileStore
 from ..plugin_installer import get_plugin_install_status, install_ps_plugin
 from ..tunnel import TunnelManager
+from .api_hub_page import APIConfigHubPage
 from .mask_canvas import MaskPaintCanvas
 from .theme import DARK_STYLESHEET
 
@@ -111,6 +113,8 @@ class MainWindow(QMainWindow):
 
         self.store = ConfigStore()
         self.config: AppConfig = self.store.load()
+        self.profile_store = PluginProfileStore()
+        self.plugin_profile: PSPluginConfigProfile = self.profile_store.load()
         self.signals = UiSignals()
         self.logs: List[APILogEntry] = []
 
@@ -119,6 +123,7 @@ class MainWindow(QMainWindow):
             get_config=lambda: self.config,
             engine=self.engine,
             on_log=lambda entry: self.signals.log_added.emit(entry),
+            get_plugin_profile=lambda: self.plugin_profile,
         )
         self.server = LocalServerThread(
             self.api_app,
@@ -179,6 +184,7 @@ class MainWindow(QMainWindow):
         self.nav_list.setObjectName("NavList")
         for label in [
             "控制台与 API",
+            "API 配置与导出",
             "模型库 (RTX / CPU)",
             "本地修图测试台",
             "调用日志与画廊",
@@ -292,6 +298,15 @@ class MainWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_dashboard_page())
+        self.api_hub_page = APIConfigHubPage(
+            profile_store=self.profile_store,
+            get_profile=lambda: self.plugin_profile,
+            set_profile=lambda p: setattr(self, "plugin_profile", p),
+            get_app_config=lambda: self.config,
+            get_loaded_model=lambda: self.engine.loaded_model_id,
+            on_toast=self._show_banner,
+        )
+        self.pages.addWidget(self.api_hub_page)
         self.pages.addWidget(self._build_models_page())
         self.pages.addWidget(self._build_playground_page())
         self.pages.addWidget(self._build_logs_page())

@@ -75,6 +75,52 @@ def get_plugin_install_status(appdata_override: Optional[Path] = None) -> Plugin
     )
 
 
+def _register_in_ps_json_if_present(appdata_override: Optional[Path] = None) -> bool:
+    """若目标系统已存在 Adobe UXP 的 PluginsInfo/v1/PS.json，同步登记本插件避免 PS 跳过 External 目录"""
+    uxp_root = get_ps_external_plugins_base(appdata_override).parent.parent
+    ps_json = uxp_root / "PluginsInfo" / "v1" / "PS.json"
+    if not ps_json.is_file():
+        return False
+
+    try:
+        # 使用 utf-8-sig 兼容带 UTF-8 BOM 的 PS.json（Windows 记事本/Adobe 工具常见）
+        root_obj = json.loads(ps_json.read_text(encoding="utf-8-sig"))
+        if not isinstance(root_obj, dict):
+            return False
+    except Exception:
+        # 解析失败时严禁按空配置重写，以免清除其他已安装的 Adobe 插件注册记录
+        return False
+
+    plugins = root_obj.get("plugins")
+    if plugins is None:
+        plugins = []
+    elif not isinstance(plugins, list):
+        return False
+
+    entry = {
+        "hostMinVersion": "24.5.0",
+        "name": "AI 创成式生成",
+        "path": f"$PLUGIN_FOLDER/External/{PLUGIN_FOLDER_NAME}",
+        "pluginId": "com.threepoint.ps.ai.genfill",
+        "status": "enabled",
+        "type": "uxp",
+        "versionString": "1.0.0",
+    }
+
+    updated = False
+    for idx, item in enumerate(plugins):
+        if isinstance(item, dict) and item.get("pluginId") == "com.threepoint.ps.ai.genfill":
+            plugins[idx] = entry
+            updated = True
+            break
+    if not updated:
+        plugins.append(entry)
+
+    root_obj["plugins"] = plugins
+    ps_json.write_text(json.dumps(root_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    return True
+
+
 def install_ps_plugin(appdata_override: Optional[Path] = None) -> Path:
     bundled_dir = get_bundled_plugin_dir()
     if not (bundled_dir / "manifest.json").exists():
@@ -85,4 +131,5 @@ def install_ps_plugin(appdata_override: Optional[Path] = None) -> Path:
     if target_dir.exists():
         shutil.rmtree(target_dir)
     shutil.copytree(bundled_dir, target_dir)
+    _register_in_ps_json_if_present(appdata_override)
     return target_dir

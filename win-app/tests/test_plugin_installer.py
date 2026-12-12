@@ -28,3 +28,20 @@ def test_bundled_plugin_exists_and_installs(tmp_path: Path):
 
     after = get_plugin_install_status(appdata_override=tmp_path)
     assert after.installed is True
+
+
+def test_install_ps_plugin_updates_existing_ps_json(tmp_path: Path):
+    import json
+
+    ps_json = tmp_path / "Adobe" / "UXP" / "PluginsInfo" / "v1" / "PS.json"
+    ps_json.parent.mkdir(parents=True, exist_ok=True)
+    ps_json.write_text(
+        json.dumps({"plugins": [{"pluginId": "other.plugin", "status": "enabled"}]}),
+        encoding="utf-8",
+    )
+
+    install_ps_plugin(appdata_override=tmp_path)
+    data = json.loads(ps_json.read_text(encoding="utf-8"))
+    ids = [p["pluginId"] for p in data["plugins"]]
+    assert "other.plugin" in ids
+    assert "com.threepoint.ps.ai.genfill" in ids

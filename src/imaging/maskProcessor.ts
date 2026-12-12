@@ -1,5 +1,10 @@
 import { encodeRgbaToPng } from './pngCodec';
 
+// 挖空图和 OpenAI 透明蒙版必须使用完全相同的编辑区域。
+function isEditPixel(value: number): boolean {
+  return value > 127;
+}
+
 /**
  * 对单通道灰度蒙版执行形态学膨胀（扩大重绘区外圈，确保把物体边缘暗影也一并覆盖清除）
  */
@@ -55,7 +60,7 @@ export function eraseMaskedRegionToTransparentPng(
   const out = new Uint8Array(contextRgba.length);
   for (let i = 0; i < width * height; i++) {
     const p = i * 4;
-    if (mask[i] > 64) {
+    if (isEditPixel(mask[i])) {
       out[p] = 0;
       out[p + 1] = 0;
       out[p + 2] = 0;
@@ -154,7 +159,7 @@ export function grayscaleMaskToOpenAIEditMaskPng(
 ): Uint8Array {
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) {
-    const isEditRegion = mask[i] > 127;
+    const isEditRegion = isEditPixel(mask[i]);
     const p = i * 4;
     rgba[p] = 0;
     rgba[p + 1] = 0;

@@ -11,9 +11,41 @@ public enum RuntimeSetupState: Equatable {
 
 /// 托管隔离 Python/Metal 推理引擎（优先使用本机 uv + Python 3.12，零系统污染）
 public final class WorkerManager: @unchecked Sendable {
-    public let workerPort: Int = 18789
+    public private(set) var workerPort: Int = 18789
     private var workerProcess: Process?
     private let fm = FileManager.default
+
+    deinit {
+        stopWorker()
+    }
+
+    /// 探测本机真正空闲的回环端口（避免被旧的残留 Worker 进程抢占 18789 导致 Errno 48 与连错进程）
+    private static func findAvailablePort(startingAt basePort: Int = 18789) -> Int {
+        for candidate in basePort..<(basePort + 32) {
+            let sock = socket(AF_INET, SOCK_STREAM, 0)
+            guard sock >= 0 else { continue }
+            defer { close(sock) }
+
+            var reuse: Int32 = 1
+            setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = in_port_t(UInt16(candidate).bigEndian)
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+            let bindResult = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    Darwin.bind(sock, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if bindResult == 0 {
+                return candidate
+            }
+        }
+        return basePort
+    }
 
     public var appSupportDir: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -156,12 +188,15 @@ public final class WorkerManager: @unchecked Sendable {
             )
         }
 
+        let chosenPort = Self.findAvailablePort(startingAt: 18789)
+        self.workerPort = chosenPort
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: venvPythonPath)
         proc.arguments = [scriptURL.path]
 
         var env = ProcessInfo.processInfo.environment
-        env["WORKER_PORT"] = "\(workerPort)"
+        env["WORKER_PORT"] = "\(chosenPort)"
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
         if useChinaMirror {
@@ -185,8 +220,11 @@ public final class WorkerManager: @unchecked Sendable {
         try proc.run()
         self.workerProcess = proc
 
-        // 等待 Worker HTTP 就绪（最长 15 秒）
+        // 等待 Worker HTTP 就绪（最长 15 秒；若进程已提前退出则立即中止）
         for _ in 0..<30 {
+            if !proc.isRunning {
+                break
+            }
             if await pingWorker() {
                 return
             }
@@ -252,6 +290,10 @@ public final class WorkerManager: @unchecked Sendable {
             "size": request.size,
             "hf_endpoint": useChinaMirror ? "https://hf-mirror.com" : ""
         ]
+        body["references_b64"] = request.referenceImages.map { $0.base64EncodedString() }
+        body["negative_prompt"] = request.negativePrompt
+        if let strength = request.strength { body["strength"] = strength }
+        if let seed = request.seed { body["seed"] = seed }
         if let mask = request.maskData {
             body["mask_b64"] = mask.base64EncodedString()
         }

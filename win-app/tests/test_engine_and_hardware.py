@@ -92,3 +92,93 @@ def test_prepare_lama_tensors_and_download_urls():
     assert urls[0] == "https://hf-mirror.com/fashn-ai/LaMa/resolve/main/big-lama.pt"
     assert any("github.com/enesmsahin/simple-lama-inpainting" in u for u in urls)
 
+
+def test_multiple_variants_pass_distinct_generators(monkeypatch):
+    engine = InferenceEngine()
+    seen_seeds = []
+
+    class FakeResult:
+        def __init__(self, val):
+            self.images = [Image.new("RGB", (64, 64), (val, val, val))]
+
+    def fake_pipe(**kwargs):
+        gen = kwargs.get("generator")
+        assert gen is not None
+        seed = gen.initial_seed()
+        seen_seeds.append(seed)
+        return FakeResult(len(seen_seeds) * 40)
+
+    def fake_load(model_id, hf_endpoint=None, low_vram_offload=True):
+        from localgen_studio.models_catalog import get_model_by_id
+
+        spec = get_model_by_id(model_id)
+        engine._loaded_model_id = spec.id
+        engine._loaded_backend = spec.backend
+        engine._pipeline = fake_pipe
+        return spec
+
+    monkeypatch.setattr(engine, "load_model", fake_load)
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (100, 100, 100)).save(buf, format="PNG")
+    outs = engine.edit_images("sdxl-inpaint", buf.getvalue(), None, prompt="warm glow", count=3)
+    assert len(outs) == 3
+    assert len(set(seen_seeds)) == 3
+    assert outs[0] != outs[1] and outs[1] != outs[2]
+
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_edit_pipeline_uses_options_and_crops_reference_context(monkeypatch, external):
+    from types import SimpleNamespace
+    from localgen_studio.models_catalog import get_model_by_id
+    from localgen_studio.resources.worker import inference_worker as worker
+
+    pytest.importorskip("torch")
+    engine = InferenceEngine()
+    calls = []
+
+    def make_png(color):
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def pipeline(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(images=[kwargs["image"]])
+
+    monkeypatch.setattr(engine, "_use_external_worker", lambda: external)
+    if external:
+        monkeypatch.setattr(engine._worker, "ensure_running", lambda **kwargs: None)
+        monkeypatch.setattr(worker, "ensure_loaded", lambda *args: None)
+        monkeypatch.setattr(worker, "_loaded_engine", pipeline)
+        monkeypatch.setattr(worker, "_loaded_backend", "diffusers-inpaint")
+
+        def post(path, body, timeout):
+            assert path == "/edit"
+            return worker.edit_images(worker.EditReq(**body))
+
+        monkeypatch.setattr(engine._worker, "post_json", post)
+    else:
+        monkeypatch.setattr(engine, "load_model", lambda model_id, **kwargs: get_model_by_id(model_id))
+        engine._pipeline = pipeline
+    outputs = engine.edit_images(
+        "sdxl-inpaint", make_png("black"), None, prompt="test", count=2, strength=0.35,
+        seed=0, negative_prompt="haze", reference_images=[make_png("red"), make_png("blue")],
+    )
+    assert [call["generator"].initial_seed() for call in calls] == [0, 1]
+    for call in calls:
+        assert call["strength"] == 0.35 and call["negative_prompt"] == "haze"
+        assert call["image"].size == call["mask_image"].size == (64, 96)
+        assert call["image"].getpixel((16, 80)) == (255, 0, 0)
+        assert call["image"].getpixel((48, 80)) == (0, 0, 255)
+        assert call["mask_image"].getpixel((48, 80)) == 0
+    assert all(Image.open(io.BytesIO(item)).size == (64, 64) for item in outputs)
+
+
+def test_unsupported_edit_options_stop_before_loading(monkeypatch):
+    engine = InferenceEngine()
+    monkeypatch.setattr(engine, "load_model", lambda *a, **kw: pytest.fail("unexpected load"))
+    with pytest.raises(ValueError, match="参考图"):
+        engine.edit_images("lama-cleaner", b"", None, "", reference_images=[b"ref"])
+    with pytest.raises(ValueError, match="FLUX"):
+        engine.edit_images("flux-schnell", b"", None, "")

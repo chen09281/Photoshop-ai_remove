@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeRgbaToPng, uint8ToBase64 } from '../src/imaging/pngCodec';
 import {
+  ComfyUIProvider,
   getBuiltinComfyWorkflow,
   injectComfyWorkflowParams,
 } from '../src/providers/comfyuiProvider';
@@ -185,6 +186,7 @@ describe('云端与本地 Provider 协议解析 (Mock Fetch)', () => {
       if (url.includes('/v1/images/generations')) {
         const parsed = JSON.parse(String(init?.body || '{}'));
         capturedPrompt = parsed.prompt;
+        expect(parsed.seed).toBe(0);
         return {
           ok: true,
           json: async () => ({ id: 'task-123', status: 'processing' }),
@@ -229,11 +231,178 @@ describe('云端与本地 Provider 协议解析 (Mock Fetch)', () => {
       width: 512,
       height: 512,
       count: 1,
+      seed: 0,
       strength: 0.85,
     });
 
     expect(results).toHaveLength(1);
+    expect(results[0].seed).toBeUndefined();
     expect(capturedPrompt.toLowerCase()).toContain('remove the object');
+    vi.unstubAllGlobals();
+  });
+
+  it('getBuiltinComfyWorkflow 无选区全图编辑时不引用 ps_mask.png 且使用 VAEEncode', () => {
+    for (const preset of ['flux-fill-inpaint', 'sdxl-inpaint'] as const) {
+      const { workflow, mapping } = getBuiltinComfyWorkflow(preset, false);
+      expect(mapping.maskNodeId).toBe('');
+      expect(JSON.stringify(workflow)).not.toContain('ps_mask.png');
+      expect((workflow['17'] as { class_type: string }).class_type).toBe('VAEEncode');
+    }
+  });
+
+  it('OpenAIImageProvider 发送多参考图与本地高级参数 (Bug 09)', async () => {
+    const dummyPng = makeDummyPng();
+    const dummyB64 = uint8ToBase64(dummyPng);
+    let capturedCloudForm: FormData | null = null;
+    let capturedLocalForm: FormData | null = null;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (String(url).includes('cloud.example')) {
+          capturedCloudForm = init?.body as FormData;
+        } else {
+          capturedLocalForm = init?.body as FormData;
+        }
+        return { ok: true, json: async () => ({ data: [{ b64_json: dummyB64 }] }) };
+      })
+    );
+
+    const cloudProvider = new OpenAIImageProvider({
+      ...DEFAULT_PROVIDERS_CONFIG.openaiImage,
+      baseUrl: 'https://cloud.example',
+      apiKey: 'sk-cloud',
+      model: 'gpt-image-2',
+    });
+    await cloudProvider.generate({
+      mode: 'img2img',
+      prompt: 'studio light',
+      negativePrompt: 'blurry',
+      contextImagePng: dummyPng,
+      referenceImagesPng: [
+        new Uint8Array([255, 216, 255, 224]),
+        new TextEncoder().encode('RIFF0000WEBP'),
+      ],
+      width: 512,
+      height: 512,
+      count: 1,
+      strength: 0.7,
+    });
+    expect(capturedCloudForm).not.toBeNull();
+    const files = capturedCloudForm!.getAll('image[]') as File[];
+    expect(files.map((f) => [f.name, f.type])).toEqual([
+      ['context.png', 'image/png'],
+      ['reference_1.jpg', 'image/jpeg'],
+      ['reference_2.webp', 'image/webp'],
+    ]);
+    expect(String(capturedCloudForm!.get('prompt'))).toContain('Avoid: blurry');
+
+    const localProvider = new OpenAIImageProvider(
+      {
+        ...DEFAULT_PROVIDERS_CONFIG.localgenStudio,
+        baseUrl: 'http://127.0.0.1:8788',
+        apiKey: 'sk-localgen-m4',
+        model: 'realvisxl-inpaint',
+      },
+      { id: 'localgen-studio', displayName: 'LocalGen Studio', isLocal: true }
+    );
+    await localProvider.generate({
+      mode: 'img2img',
+      prompt: 'cinematic',
+      negativePrompt: 'watermark',
+      contextImagePng: dummyPng,
+      referenceImagesPng: [dummyPng],
+      width: 512,
+      height: 512,
+      count: 1,
+      strength: 0.65,
+      seed: 12345,
+    });
+    expect(capturedLocalForm).not.toBeNull();
+    expect(capturedLocalForm!.get('strength')).toBe('0.65');
+    expect(capturedLocalForm!.get('seed')).toBe('12345');
+    expect(capturedLocalForm!.get('negative_prompt')).toBe('watermark');
+    expect(capturedLocalForm!.getAll('reference_images')).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('ComfyUI downloads the saved result even if a preview node comes first', async () => {
+    const png = makeDummyPng();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/upload/image')) return { ok: true, json: async () => ({ name: 'a.png' }) };
+      if (url.endsWith('/prompt')) return { ok: true, json: async () => ({ prompt_id: 'p' }) };
+      if (url.includes('/history/')) return {
+        ok: true,
+        json: async () => ({ p: { status: { completed: true }, outputs: {
+          1: { images: [{ type: 'temp', filename: 'preview.png' }] },
+          2: { images: [{ type: 'output', filename: 'saved.png' }] },
+        } } }),
+      };
+      return { ok: true, arrayBuffer: async () => png.buffer };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await new ComfyUIProvider(DEFAULT_PROVIDERS_CONFIG.comfyui).generate({
+        mode: 'img2img', prompt: 'test', contextImagePng: png, width: 64, height: 64, count: 1, strength: 0.8,
+      });
+      expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('filename=saved.png');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('ComfyUIProvider 遇到 execution_error 时立即失败报错不傻等超时 (Bug 10)', async () => {
+    const dummyPng = makeDummyPng();
+    let historyCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string) => {
+        const u = String(url);
+        if (u.includes('/upload/image')) {
+          return { ok: true, json: async () => ({ name: 'ps_ctx.png' }) };
+        }
+        if (u.includes('/prompt')) {
+          return { ok: true, json: async () => ({ prompt_id: 'pid-err-1' }) };
+        }
+        if (u.includes('/history/pid-err-1')) {
+          historyCalls++;
+          return {
+            ok: true,
+            json: async () => ({
+              'pid-err-1': {
+                status: {
+                  status_str: 'error',
+                  completed: false,
+                  messages: [
+                    [
+                      'execution_error',
+                      { node_type: 'CheckpointLoaderSimple', exception_message: 'Model file missing' },
+                    ],
+                  ],
+                },
+                outputs: {},
+              },
+            }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      })
+    );
+
+    const provider = new ComfyUIProvider(DEFAULT_PROVIDERS_CONFIG.comfyui);
+    await expect(
+      provider.generate({
+        mode: 'img2img',
+        prompt: 'test',
+        contextImagePng: dummyPng,
+        width: 512,
+        height: 512,
+        count: 1,
+        strength: 0.8,
+      })
+    ).rejects.toThrow('Model file missing');
+    expect(historyCalls).toBe(1);
     vi.unstubAllGlobals();
   });
 });

@@ -2,9 +2,11 @@ import AppKit
 import Foundation
 import LocalGenStudioCore
 import Observation
+import UniformTypeIdentifiers
 
 public enum SidebarTab: String, CaseIterable, Identifiable {
     case dashboard = "控制台与 API"
+    case apiHub = "API 配置与导出"
     case models = "模型库"
     case playground = "本地修图测试台"
     case logs = "调用日志与画廊"
@@ -15,6 +17,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable {
     public var systemImage: String {
         switch self {
         case .dashboard: return "bolt.horizontal.circle"
+        case .apiHub: return "key.horizontal"
         case .models: return "square.stack.3d.up"
         case .playground: return "wand.and.stars"
         case .logs: return "photo.on.rectangle.angled"
@@ -47,6 +50,13 @@ public final class AppState: LocalAPIHandler {
     }
     public var autoUnloadEnabled: Bool {
         didSet { UserDefaults.standard.set(autoUnloadEnabled, forKey: "lg_autoUnloadEnabled") }
+    }
+    public var pluginProfile: PSPluginConfigProfile {
+        didSet {
+            if let data = try? JSONEncoder().encode(pluginProfile) {
+                UserDefaults.standard.set(data, forKey: "lg_psPluginProfile_v1")
+            }
+        }
     }
 
     // 运行时状态
@@ -90,6 +100,12 @@ public final class AppState: LocalAPIHandler {
         self.autoUnloadEnabled = defaults.object(forKey: "lg_autoUnloadEnabled") == nil
             ? true
             : defaults.bool(forKey: "lg_autoUnloadEnabled")
+        if let profileData = defaults.data(forKey: "lg_psPluginProfile_v1"),
+           let decoded = try? JSONDecoder().decode(PSPluginConfigProfile.self, from: profileData) {
+            self.pluginProfile = decoded
+        } else {
+            self.pluginProfile = PSPluginConfigProfile()
+        }
 
         self.runtimeState = workerManager.isVenvInstalled ? .ready : .notInstalled
         self.isPSPluginInstalled = Self.checkPSPluginInstalled()
@@ -161,7 +177,7 @@ public final class AppState: LocalAPIHandler {
         let text = """
         Base URL: \(tunnelURL ?? apiBaseURL)
         API Key: \(apiKey)
-        Model ID: \(activeModelId)
+        Model ID: \(loadedModelId ?? activeModelId)
         """
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -286,25 +302,60 @@ public final class AppState: LocalAPIHandler {
         }
     }
 
-    private static var psPluginTargetURL: URL {
+    private static var uxpBaseURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base
-            .appendingPathComponent("Adobe/UXP/Plugins/External/com.threepoint.ps.ai.genfill_1.0.0", isDirectory: true)
+        return base.appendingPathComponent("Adobe/UXP", isDirectory: true)
+    }
+
+    private static var psPluginTargetURL: URL {
+        uxpBaseURL.appendingPathComponent("Plugins/External/com.threepoint.ps.ai.genfill_1.0.0", isDirectory: true)
+    }
+
+    private static var psPluginsInfoJSONURL: URL {
+        uxpBaseURL.appendingPathComponent("PluginsInfo/v1/PS.json", isDirectory: false)
     }
 
     private static func checkPSPluginInstalled() -> Bool {
-        FileManager.default.fileExists(atPath: psPluginTargetURL.appendingPathComponent("manifest.json").path)
+        let fm = FileManager.default
+        let hasManifest = fm.fileExists(atPath: psPluginTargetURL.appendingPathComponent("manifest.json").path)
+        let hasBundle = fm.fileExists(atPath: psPluginTargetURL.appendingPathComponent("bundle.js").path)
+        return hasManifest && hasBundle
+    }
+
+    /// 若目标 Mac 已存在 Adobe UXP 的 PluginsInfo/v1/PS.json，安全注册本插件（兼容 BOM，异常绝不覆盖清空其他插件）
+    private static func registerInPSPluginsInfoIfPresent() throws -> Bool {
+        try PSPluginConfigProfile.registerPluginInPSJSON(at: psPluginsInfoJSONURL)
+    }
+
+    private static func copyDirectoryWritable(from src: URL, to dst: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+        let items = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: [.isDirectoryKey], options: [])
+        for item in items {
+            let values = try item.resourceValues(forKeys: [.isDirectoryKey])
+            let destItem = dst.appendingPathComponent(item.lastPathComponent)
+            if values.isDirectory == true {
+                try copyDirectoryWritable(from: item, to: destItem)
+            } else {
+                let data = try Data(contentsOf: item)
+                try data.write(to: destItem, options: .atomic)
+                try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: destItem.path)
+            }
+        }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dst.path)
     }
 
     public func installBundledPSPlugin() {
         let fm = FileManager.default
-        guard let resURL = Bundle.main.resourceURL else {
-            showToast("未找到应用内置资源目录")
-            return
-        }
-        let bundled = resURL.appendingPathComponent("ps-plugin", isDirectory: true)
-        guard fm.fileExists(atPath: bundled.appendingPathComponent("manifest.json").path) else {
-            showToast("当前应用包未内置 PS 插件资源")
+        let candidates = [
+            Bundle.main.resourceURL?.appendingPathComponent("ps-plugin", isDirectory: true),
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/ps-plugin", isDirectory: true),
+        ].compactMap { $0 }
+
+        guard let bundled = candidates.first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("manifest.json").path)
+        }) else {
+            showToast("当前应用包未内置 PS 插件资源，请确认使用完整版 LocalGenStudio.app")
             return
         }
 
@@ -312,11 +363,19 @@ public final class AppState: LocalAPIHandler {
         do {
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             if fm.fileExists(atPath: target.path) {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
                 try fm.removeItem(at: target)
             }
-            try fm.copyItem(at: bundled, to: target)
+            try Self.copyDirectoryWritable(from: bundled, to: target)
+            let updatedRegistry = try Self.registerInPSPluginsInfoIfPresent()
+
+            guard Self.checkPSPluginInstalled() else {
+                showToast("安装校验失败：未在目标目录检测到完整插件文件")
+                return
+            }
             isPSPluginInstalled = true
-            showToast("PS 插件安装成功！请完全退出并重启 Photoshop，在「增效工具 -> AI 创成式生成」中打开。")
+            let extra = updatedRegistry ? "（已同步更新 PS.json 注册表）" : ""
+            showToast("PS 插件安装成功\(extra)！请彻底退出(Cmd+Q)并重启 Photoshop，在「增效工具 -> AI 创成式生成」中打开。")
         } catch {
             showToast("安装 PS 插件失败：\(error.localizedDescription)")
         }
@@ -339,12 +398,15 @@ public final class AppState: LocalAPIHandler {
     }
 
     public func activeModelId() async -> String {
-        activeModelId
+        loadedModelId ?? activeModelId
     }
 
     public func handleImageEdit(_ request: ImageEditRequestPayload) async throws -> [Data] {
         lastActivityDate = Date()
-        let spec = models.first(where: { $0.id == request.modelId }) ?? activeModelSpec
+        guard let spec = models.first(where: { $0.id == request.modelId }) else {
+            throw NSError(domain: "LocalGenStudio", code: 400,
+                          userInfo: [NSLocalizedDescriptionKey: "未知的本地模型 ID：\(request.modelId)"])
+        }
 
         try await workerManager.startWorker(useChinaMirror: useChinaMirror) { [weak self] line in
             Task { @MainActor [weak self] in
@@ -370,7 +432,10 @@ public final class AppState: LocalAPIHandler {
 
     public func handleImageGenerate(_ request: ImageGenerateRequestPayload) async throws -> [Data] {
         lastActivityDate = Date()
-        let spec = models.first(where: { $0.id == request.modelId }) ?? activeModelSpec
+        guard let spec = models.first(where: { $0.id == request.modelId }) else {
+            throw NSError(domain: "LocalGenStudio", code: 400,
+                          userInfo: [NSLocalizedDescriptionKey: "未知的本地模型 ID：\(request.modelId)"])
+        }
 
         try await workerManager.startWorker(useChinaMirror: useChinaMirror) { [weak self] line in
             Task { @MainActor [weak self] in
@@ -398,6 +463,134 @@ public final class AppState: LocalAPIHandler {
         logs.insert(entry, at: 0)
         if logs.count > 50 {
             logs.removeLast(logs.count - 50)
+        }
+    }
+
+    public func psPluginConfigJSON() async -> Data {
+        let modelId = loadedModelId ?? activeModelId
+        return (try? pluginProfile.exportBundleData(
+            localBaseURL: apiBaseURL,
+            localAPIKey: apiKey,
+            localModelId: modelId,
+            includeAPIKeys: true,
+            source: "LocalGen Studio (macOS)"
+        )) ?? Data("{\"schema\":\"ps-ai-genfill-config-v1\",\"config\":{}}".utf8)
+    }
+
+    public func exportPluginConfigToFile(includeAPIKeys: Bool) {
+        let panel = NSSavePanel()
+        panel.title = "导出 Photoshop 插件 API 配置"
+        panel.nameFieldStringValue = "ps-ai-genfill-config.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try pluginProfile.exportBundleData(
+                localBaseURL: apiBaseURL,
+                localAPIKey: apiKey,
+                localModelId: loadedModelId ?? activeModelId,
+                includeAPIKeys: includeAPIKeys,
+                source: "LocalGen Studio (macOS)"
+            )
+            try data.write(to: url, options: .atomic)
+            showToast("已导出插件配置到 \(url.lastPathComponent)，可在 PS 插件设置页直接导入")
+        } catch {
+            showToast("导出配置失败: \(error.localizedDescription)")
+        }
+    }
+
+    public func copyPluginConfigBundle(includeAPIKeys: Bool) {
+        do {
+            let data = try pluginProfile.exportBundleData(
+                localBaseURL: apiBaseURL,
+                localAPIKey: apiKey,
+                localModelId: loadedModelId ?? activeModelId,
+                includeAPIKeys: includeAPIKeys,
+                source: "LocalGen Studio (macOS)"
+            )
+            let text = String(data: data, encoding: .utf8) ?? "{}"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            showToast("已复制插件配置 JSON，打开 PS 插件点「粘贴配置码」即可导入")
+        } catch {
+            showToast("复制配置失败: \(error.localizedDescription)")
+        }
+    }
+
+    public func importPluginConfigFromFile() {
+        let panel = NSOpenPanel()
+        panel.title = "导入 Photoshop 插件配置 (.json)"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            var next = pluginProfile
+            try next.mergeFromBundleData(data)
+            pluginProfile = next
+            showToast("已导入 \(url.lastPathComponent) 中的 API 配置")
+        } catch {
+            showToast("导入配置失败: \(error.localizedDescription)")
+        }
+    }
+
+    /// 测试云端 API 连通性并拉取可用模型列表（OpenAI /v1/models 或 Gemini /v1beta/models）
+    public func fetchRemoteModels(baseUrl: String, apiKey: String, isGeminiNative: Bool) async -> (ok: Bool, message: String, models: [String]) {
+        let cleanBase = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanBase.isEmpty else {
+            return (false, "请先填写 Base URL", [])
+        }
+        guard !cleanKey.isEmpty else {
+            return (false, "请先填写 API Key", [])
+        }
+
+        let targetURLString: String
+        if isGeminiNative {
+            targetURLString = "\(cleanBase)/v1beta/models?key=\(cleanKey)"
+        } else if cleanBase.hasSuffix("/v1") {
+            targetURLString = "\(cleanBase)/models"
+        } else {
+            targetURLString = "\(cleanBase)/v1/models"
+        }
+
+        guard let url = URL(string: targetURLString) else {
+            return (false, "Base URL 格式无效", [])
+        }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        if !isGeminiNative {
+            req.setValue("Bearer \(cleanKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(code) else {
+                let snippet = String(data: data.prefix(120), encoding: .utf8) ?? ""
+                return (false, "连接失败 (HTTP \(code)) \(snippet)", [])
+            }
+            var found: [String] = []
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let items = obj["data"] as? [[String: Any]] {
+                    found = items.compactMap { $0["id"] as? String }
+                } else if let items = obj["models"] as? [[String: Any]] {
+                    found = items.compactMap { ($0["name"] as? String)?.replacingOccurrences(of: "models/", with: "") }
+                }
+            }
+            // 将图像模型置顶方便选择
+            let sorted = found.sorted { a, b in
+                let aImg = a.lowercased().contains("image") || a.lowercased().contains("flux") || a.lowercased().contains("dall") || a.lowercased().contains("banana")
+                let bImg = b.lowercased().contains("image") || b.lowercased().contains("flux") || b.lowercased().contains("dall") || b.lowercased().contains("banana")
+                if aImg != bImg { return aImg }
+                return a < b
+            }
+            return (true, "连接成功，共获取到 \(sorted.count) 个模型", sorted)
+        } catch {
+            return (false, "网络错误: \(error.localizedDescription)", [])
         }
     }
 }

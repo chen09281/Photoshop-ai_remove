@@ -5,7 +5,6 @@ Photoshop AI 创成式生成插件 - 自托管 OpenAI 兼容修图 API 服务
 兼容端点：
   - GET  /v1/models          供插件「获取模型」一键拉取当前已加载模型
   - POST /v1/images/edits    兼容插件的局部重绘 / 智能移除 / 全图编辑（支持透明挖空图 + 透明蒙版）
-  - POST /v1/images/generations 兼容文生图测试
 """
 
 import base64
@@ -152,6 +151,31 @@ def extract_inpaint_mask(mask_rgba: Optional[Image.Image], img_rgba: Image.Image
     return Image.new("L", target_size, 255)
 
 
+def add_reference_context(image, mask, references):
+    """将参考图放在画布下方受保护的区域，供单图修复模型参考。返回前裁掉该区域。"""
+    if not references:
+        return image, mask
+    if len(references) > 4:
+        raise ValueError("最多支持 4 张参考图")
+    w, h = image.size
+    strip = max(32, min(256, (h // 64) * 16))
+    context = Image.new("RGB", (w, h + strip), (127, 127, 127))
+    context.paste(image)
+    edit_mask = Image.new("L", context.size, 0)
+    edit_mask.paste(mask)
+    slot = w // len(references)
+    for idx, data in enumerate(references):
+        try:
+            with Image.open(io.BytesIO(data)) as ref:
+                ref.thumbnail((slot, strip), Image.Resampling.LANCZOS)
+                x = idx * slot + (slot - ref.width) // 2
+                y = h + (strip - ref.height) // 2
+                context.paste(ref.convert("RGB"), (x, y))
+        except OSError as exc:
+            raise ValueError(f"第 {idx + 1} 张参考图无法读取") from exc
+    return context, edit_mask
+
+
 def align8(val: int) -> int:
     return max(64, (val // 8) * 8)
 
@@ -179,7 +203,9 @@ def list_models(authorization: Optional[str] = Header(default=None)):
 
 @app.post("/v1/images/edits")
 async def edit_images(
-    image: UploadFile = File(...),
+    image: Optional[UploadFile] = File(default=None),
+    images: Optional[List[UploadFile]] = File(default=None, alias="image[]"),
+    reference_images: Optional[List[UploadFile]] = File(default=None),
     mask: Optional[UploadFile] = File(default=None),
     prompt: str = Form(default=""),
     model: str = Form(default=""),
@@ -189,9 +215,14 @@ async def edit_images(
     authorization: Optional[str] = Header(default=None),
 ):
     verify_auth(authorization)
-    pipe = load_pipeline()
-
-    img_bytes = await image.read()
+    # OpenAI 多图编辑使用 image[]，第一张始终是画布。
+    uploads = ([image] if image is not None else []) + (images or [])
+    if not uploads:
+        raise HTTPException(status_code=400, detail="Missing image or image[]")
+    refs = uploads[1:] + (reference_images or [])
+    if len(refs) > 4:
+        raise HTTPException(status_code=400, detail="最多支持 4 张参考图")
+    img_bytes = await uploads[0].read()
     img_rgba = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
 
     # 按输入图原始尺寸（上限 1024）保持 1:1 无畸变，避免强行变形
@@ -210,6 +241,13 @@ async def edit_images(
             mask_rgba = Image.open(io.BytesIO(mask_bytes)).convert("RGBA")
     mask_l = extract_inpaint_mask(mask_rgba, img_rgba, (tw, th))
 
+    ref_bytes = [await ref.read() for ref in refs]
+    try:
+        init_rgb, mask_l = add_reference_context(init_rgb, mask_l, ref_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    pipe = load_pipeline()
     steps = DEFAULT_STEPS
     if quality == "low":
         steps = max(12, int(DEFAULT_STEPS * 0.65))
@@ -227,8 +265,8 @@ async def edit_images(
                 prompt=effective_prompt,
                 image=init_rgb,
                 mask_image=mask_l,
-                width=tw,
-                height=th,
+                width=init_rgb.width,
+                height=init_rgb.height,
                 num_inference_steps=steps,
                 guidance_scale=30.0,
             ).images[0]
@@ -238,13 +276,15 @@ async def edit_images(
                 negative_prompt=negative_prompt,
                 image=init_rgb,
                 mask_image=mask_l,
-                width=tw,
-                height=th,
+                width=init_rgb.width,
+                height=init_rgb.height,
                 num_inference_steps=steps,
                 guidance_scale=DEFAULT_GUIDANCE,
                 strength=0.95,
             ).images[0]
 
+        if refs:
+            result = result.crop((0, 0, tw, th))
         buf = io.BytesIO()
         result.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("utf-8")

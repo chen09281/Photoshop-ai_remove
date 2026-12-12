@@ -150,9 +150,15 @@ def main() -> int:
             import uvicorn
             from localgen_studio.api_server import create_api_app
             from localgen_studio.engine import InferenceEngine
+            from localgen_studio.plugin_config_hub import PluginProfileStore
 
+            profile_store = PluginProfileStore()
             engine = InferenceEngine(on_status=lambda m: print(f"[LocalGen] {m}", flush=True))
-            app = create_api_app(get_config=lambda: initial_cfg, engine=engine)
+            app = create_api_app(
+                get_config=lambda: initial_cfg,
+                engine=engine,
+                get_plugin_profile=lambda: profile_store.load(),
+            )
             print(
                 f"LocalGen Studio Headless API running at http://{initial_cfg.bind_host}:{initial_cfg.port}",
                 flush=True,

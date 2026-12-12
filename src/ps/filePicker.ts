@@ -59,6 +59,32 @@ export async function pickJsonFile(): Promise<PickedTextFile | null> {
   return pickViaBrowserInput('application/json,.json', 'text');
 }
 
+/**
+ * 跨环境保存 JSON 文件（用于导出插件 API 配置）
+ */
+export async function saveJsonFile(defaultFileName: string, content: string): Promise<string | null> {
+  if (isInsidePhotoshop()) {
+    const { uxp } = getHostModules();
+    const fs = uxp?.storage?.localFileSystem;
+    const formats = uxp?.storage?.formats;
+    if (fs?.getFileForSaving) {
+      const entry = await fs.getFileForSaving(defaultFileName, { types: ['json'] });
+      if (!entry) return null;
+      await entry.write(content, { format: formats?.utf8 ?? 'utf8' });
+      return entry.name || defaultFileName;
+    }
+  }
+
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = defaultFileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return defaultFileName;
+}
+
 function pickViaBrowserInput(accept: string, mode: 'binary'): Promise<PickedBinaryFile | null>;
 function pickViaBrowserInput(accept: string, mode: 'text'): Promise<PickedTextFile | null>;
 function pickViaBrowserInput(

@@ -30,6 +30,7 @@ export const App: React.FC = () => {
   const prompt = useAppStore((s) => s.prompt);
   const params = useAppStore((s) => s.params);
   const isGenerating = useAppStore((s) => s.isGenerating);
+  const canCancel = useAppStore((s) => s.abortController !== null);
   const progress = useAppStore((s) => s.progress);
   const errorMessage = useAppStore((s) => s.errorMessage);
   const refreshDocument = useAppStore((s) => s.refreshDocument);
@@ -142,6 +143,8 @@ export const App: React.FC = () => {
               ? `✦ 清除选区 (${params.count} 张变体)`
               : `✦ 生成 (${params.count} 张变体)`}
           </div>
+        ) : !canCancel ? (
+          <div className="primary-btn disabled" aria-disabled="true">正在写入图层…</div>
         ) : (
           <div
             role="button"

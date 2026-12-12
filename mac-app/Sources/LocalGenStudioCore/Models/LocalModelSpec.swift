@@ -97,15 +97,15 @@ public struct LocalModelSpec: Identifiable, Codable, Equatable, Sendable {
         LocalModelSpec(
             id: "flux-schnell-mlx",
             displayName: "FLUX.1-Schnell 4-bit",
-            subtitle: "Apple MLX 原生 4-bit · 4 步极速",
+            subtitle: "Apple MLX 原生 4-bit · 4 步极速文生图",
             backend: .mlx,
             repoId: "black-forest-labs/FLUX.1-schnell",
             memoryGB: 6.4,
             estimatedSeconds: "8~15 秒/张",
             fitTier: .comfortable,
-            supportsInpaint: true,
+            supportsInpaint: false,
             supportsGenerate: true,
-            description: "基于 Apple Silicon 原生 MLX 框架的 4-bit 量化 FLUX 模型，仅需 4 步采样即可出图，光影与构图质感出色。"
+            description: "基于 Apple Silicon 原生 MLX 框架的 4-bit 量化 FLUX 文生图模型（4 步出图，不支持基于原图的局部重绘；PS 局部修图请选用 RealVisXL V4 Inpaint 或 SDXL Inpainting）。"
         ),
         LocalModelSpec(
             id: "qwen-image-edit-4bit",

@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
+import { useConfigStore } from '../../store/useConfigStore';
 import { useAppStore } from '../../store/useAppStore';
 
 export const ParamControls: React.FC = () => {
   const [expanded, setExpanded] = useState(true);
+  const model = useConfigStore((s) =>
+    s.config.activeProvider === 'localgen-studio' ? s.config.localgenStudio.model.trim() : ''
+  );
+  const lama = model === 'lama-cleaner';
+  const qwen = model.startsWith('qwen-image-edit');
   const params = useAppStore((s) => s.params);
   const negativePrompt = useAppStore((s) => s.negativePrompt);
   const updateParams = useAppStore((s) => s.updateParams);
@@ -88,6 +94,12 @@ export const ParamControls: React.FC = () => {
             />
           </div>
 
+          {(lama || qwen) && (
+            <div className="empty-hint">
+              {lama ? 'LaMa 仅按选区消除，不使用参考图、种子、强度或负向提示词。'
+                : '当前 Qwen 模型不支持参考图或重绘强度。'}
+            </div>
+          )}
           <div className="param-row">
             <div className="param-label">
               <span>重绘强度 (Denoising)</span>
@@ -99,6 +111,7 @@ export const ParamControls: React.FC = () => {
               min={0.2}
               max={1.0}
               step={0.05}
+              disabled={lama || qwen}
               value={params.strength}
               onChange={(e) => updateParams({ strength: Number(e.target.value) })}
             />
@@ -110,6 +123,7 @@ export const ParamControls: React.FC = () => {
               <input
                 type="number"
                 className="uxp-input"
+                disabled={lama}
                 value={params.seed}
                 onChange={(e) => updateParams({ seed: Number(e.target.value) })}
               />
@@ -120,6 +134,7 @@ export const ParamControls: React.FC = () => {
                 type="text"
                 className="uxp-input"
                 placeholder="blurry, watermark..."
+                disabled={lama}
                 value={negativePrompt}
                 onChange={(e) => setNegativePrompt(e.target.value)}
               />

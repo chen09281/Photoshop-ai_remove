@@ -64,7 +64,7 @@ rm -rf "$ICON_TMP"
 # 复制 SwiftPM 资源包（含内嵌 inference_worker.py）
 for bundle in "$BUILD_DIR"/*.bundle; do
   if [ -d "$bundle" ]; then
-    cp -R "$bundle" "$APP_BUNDLE/Contents/Resources/"
+    rsync -a --exclude='__pycache__' --exclude='*.pyc' "$bundle" "$APP_BUNDLE/Contents/Resources/"
   fi
 done
 

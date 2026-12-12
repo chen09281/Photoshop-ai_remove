@@ -1,52 +1,126 @@
-# AI 修图 · 创成式生成（Photoshop 2026 UXP 插件）
+# AI 修图 · 创成式生成（Photoshop UXP 插件 + LocalGen Studio 双端桌面引擎）
 
-对标 Adobe Photoshop 官方「创成式填充 / 创成式扩展」体验的开源 UXP 插件，原生支持 **云端双协议（Nano Banana / Image2 & OpenAI 兼容）** 与 **本地双引擎（ComfyUI / SD WebUI & Forge）**。
+对标 Adobe Photoshop 官方「创成式填充 / 创成式扩展」体验的跨平台开源 AI 修图工作流，提供 **Photoshop 2024–2026 UXP 插件**、**macOS Apple Silicon 原生桌面引擎（SwiftUI + Metal MPS）** 以及 **Windows 桌面便携版（RTX CUDA / CPU）**，全面打通云端 API 与本地免费推理。
 
-## 核心特性
+---
 
-- **原生无损图层体验**：每次生成自动创建规范的「AI 创成式图层组」，绑定原选区图层蒙版与软边缘融合，支持 1~4 张候选变体一键点击切换与安全删除。
-- **上下文感知裁剪**：仅截取选区及周边上下文像素并按需缩放，大幅降低高分辨率大图（4K/8K）的传输体积与推理耗时。
-- **4 种智能修图模式**：局部重绘（Inpaint）、创成式扩展（Outpaint）、智能移除（Remove）、全图编辑（Img2Img），支持参考图上传与一键抓取当前 PS 图层。
-- **多引擎热切换**：
-  - **Nano Banana (Gemini Image)**：支持 Google 官方 Gemini API 与第三方 OpenAI Chat 中转站。
-  - **Image2 / OpenAI 兼容**：支持标准 `/v1/images/edits` 接口、自定义 Base URL、Model ID 与请求头。
-  - **本地 ComfyUI**：内置 Flux Fill / SDXL Inpaint 工作流模板，支持导入任意自定义 API Workflow JSON 并映射节点 ID，支持 WebSocket 实时采样进度。
-  - **本地 SD WebUI / Forge**：支持 `/sdapi/v1/img2img`、自动拉取已安装 Checkpoint 列表与实时进度条。
+## 一、核心功能
 
-## 快速开始
+### 1. Photoshop UXP 插件（Windows / macOS 通用）
+- **4 大修图模式**：
+  - **局部重绘（Inpaint）**：框选区域并输入描述即可替换物体/补全画面；提示词留空默认执行**无痕智能清除**。
+  - **创成式扩展（Outpaint）**：自动识别画布透明区域扩展构图。
+  - **智能移除（Remove）**：快速擦除路人、杂物与水印。
+  - **全图编辑（Img2Img）**：全局光影叠加、色调氛围调整与风格化重绘。
+- **原生无损图层工作流**：自动创建规范命名的「AI 创成式图层组」，绑定原选区图层蒙版；支持生成 1~4 张候选变体并点击缩略图秒级切换、`+` 追加生成与单层安全删除。
+- **5 大引擎自由切换**：
+  - **LocalGen Studio（本地桌面 App）**：一键连接本机或局域网桌面端，免费离线修图。
+  - **Nano Banana (Gemini Image)**：支持 Google Gemini 原生协议、EvoLink 异步接口与 OpenAI Chat 中转格式。
+  - **Image2 / OpenAI 兼容**：兼容官方 `gpt-image-1 / gpt-image-2` 与国内中转站，支持多参考图（`image[]`）、画质与模型列表自动拉取。
+  - **本地 ComfyUI**：内置 Flux Fill / SDXL Inpaint 模板（全图编辑自动切换标准 `VAEEncode` 管线），支持导入自定义 API Workflow JSON 与节点映射。
+  - **本地 SD WebUI / Forge**：支持 `/sdapi/v1/img2img`、Checkpoint 列表读取与实时进度。
+- **参考图与图层抓取**：支持上传本地参考图或一键抓取 Photoshop 当前活动图层作为参考输入。
 
-### 1. 安装依赖与构建
+### 2. LocalGen Studio 桌面端（macOS & Windows）
+- **控制台与 OpenAI 兼容 API 网关**：默认监听 `http://127.0.0.1:8788`，提供 `/health`、`/v1/models`、`/v1/images/edits`、`/v1/images/generations` 标准接口。
+- **API 配置与导出中心（双端集成）**：在桌面端统一填写与测试 Nano Banana / Image2 中转站配置，支持在 PS 插件设置页**「从 App 一键同步」**、**导出/导入 `.json` 配置文件**或**复制配置码**；支持一键脱敏导出（自动清空 API Key 及自定义请求头中的敏感凭证）。
+- **本地模型库与硬件监护**：
+  - **LaMa 极速消除（`lama-cleaner`）**：约 0.4 GB 内存/显存，1 秒级无痕去杂物，内置原生 PyTorch 推理与国内 `hf-mirror.com` 镜像下载，完全兼容 Windows 中文路径。
+  - **RealVisXL V4 Inpaint**：约 5.8 GB，摄影写实人像与局部光影首选。
+  - **SDXL Inpainting 1.0**：约 5.6 GB，通用与插画风格局部重绘。
+  - **FLUX.1-Schnell 4-bit**：4 步高速文生图（Mac 支持 Apple MLX 4-bit，Windows 支持 Diffusers）。
+  - **Qwen-Image-Edit 4-bit**：原生中文指令修图（高显存/高内存设备适用）。
+- **内置一键安装 PS 插件**：桌面端直接把最新 UXP 插件安装到 Photoshop External 目录，并安全注册到 `PluginsInfo/v1/PS.json`（兼容 UTF-8 BOM，异常绝不清空已有插件）。
+- **本地修图测试台 & 调用日志画廊**：脱离 PS 也能直接在桌面端涂抹蒙版测试，并可追溯历史调用日志与结果图。
+- **Cloudflare 公网隧道**：支持按需开启临时公网隧道分享本地推理能力。
 
+---
+
+## 二、项目特色
+
+- **开箱即用的双平台分享包**：
+  - **macOS**：纯 Swift 6 + SwiftUI 原生应用，提供 `.app` 与 `.dmg` 镜像（约 1.9 MB），支持 Apple Silicon 统一内存实时压力监控与空闲自动卸载。
+  - **Windows**：自带 Go 交叉编译 Win64 原生图形引导启动器 `LocalGenStudio.exe`（约 1.9 MB，无黑框、0.05 秒出界面），零环境新电脑双击即可在图形界面内自动测速国内源配置 Python/CUDA 环境；提供绿色便携压缩包（约 1.2 MB）。
+- **防错写与高并发保护**：
+  - 严格绑定源文档 `documentId` 与捕获态选区蒙版，等待生成期间切换文档或更改选区也不会写错文档或遮罩错位。
+  - 任务防重入锁与 `runId` 竞态隔离，防止快速连点重复扣费，取消后立即重开新任务状态不串扰。
+  - 兼容 PNG 与 JPEG 双格式解码，先校验解码全部结果再操作图层可见性。
+- **安全与国内网络友好**：
+  - 配置同步接口 `/v1/ps-plugin/config` 仅限本机回环直连，拒绝局域网代理与公网隧道请求，防止分享推理服务时泄露云端 API Key。
+  - 内置清华 / 阿里 / 腾讯 / 豆瓣 PyPI 源及 `hf-mirror.com` 并发测速切换。
+
+---
+
+## 三、目录结构
+
+```text
+├── src/                  # Photoshop UXP 插件源码 (React + TypeScript + Zustand)
+├── tests/                # 插件 Vitest 单元测试
+├── mac-app/              # macOS 原生 LocalGen Studio (Swift 6 + SwiftUI + Worker)
+├── win-app/              # Windows 版 LocalGen Studio (PySide6 + FastAPI + Go 启动器)
+├── colab/                # Google Colab T4 / MiniMax-H3 隧道 API Notebook
+├── scripts/              # 跨平台打包脚本 (.ccx / .dmg / Windows 便携包)
+└── App/                  # 可直接分享的双平台发行包输出目录
+    ├── macOS/            # LocalGenStudio.app, .dmg, 使用说明
+    └── Windows/          # LocalGenStudio-Windows/, Portable.zip, 使用说明
+```
+
+---
+
+## 四、快速安装与使用
+
+### 方式一：直接使用双平台成品包（推荐）
+- **macOS**：打开 [App/macOS/LocalGenStudio.app](file:///Users/threepoint/Desktop/ps/App/macOS/LocalGenStudio.app)（或挂载 `.dmg`）→ 点击「控制台与 API」里的 **「一键安装到 Photoshop」** → 首次使用在「模型库」补全本地运行环境 → `Cmd + Q` 重启 Photoshop 即可在 `增效工具 -> AI 修图 · 创成式生成` 打开面板。
+- **Windows**：解压 [App/Windows/LocalGenStudio-Windows-Portable.zip](file:///Users/threepoint/Desktop/ps/App/Windows/LocalGenStudio-Windows-Portable.zip) → 双击 `LocalGenStudio.exe` → 在「控制台与 API」点击 **「一键安装到 Photoshop」** → 重启 Photoshop（详细说明见 [WINDOWS_GUIDE.md](file:///Users/threepoint/Desktop/ps/WINDOWS_GUIDE.md)）。
+
+### 方式二：源码构建与调试
 ```bash
+# 1. 构建并验证 PS 插件
 npm install
-npm run build
+npm run typecheck
+npm run test
+npm run package:ccx        # 生成 ps-ai-generative-fill.ccx 并同步内置到桌面端
+
+# 2. 运行 macOS 端测试并打包
+cd mac-app && swift test && cd ..
+
+# 3. 运行 Windows 端测试
+cd win-app && pytest -q && cd ..
+
+# 4. 一键打包 macOS + Windows 双平台分享包到 App/
+bash scripts/package-release-apps.sh
 ```
 
-构建完成后，完整的 UXP 插件目录位于 `dist/`（已自动包含 `manifest.json`、图标与打包脚本）。
+---
 
-### 2. 在 Photoshop 2026 中加载调试
+## 五、更新日志（Changelog）
 
-1. 打开 **Adobe UXP Developer Tool (UDT)** 与 **Adobe Photoshop 2026**。
-2. 在 UDT 中点击 **Add Plugin**，选择本项目中的 `dist/manifest.json`。
-3. 点击该插件右侧操作菜单中的 **Load**，即可在 Photoshop 的 `增效工具 (Plugins) -> AI 修图 · 创成式生成` 中打开面板并停靠到右侧工作区。
+### v1.2.0（2026-12-12）— 稳定性加固、竞态保护与 JPEG 兼容
+- **修复跨文档误写与误删**：捕获、回写、历史变体切换、删除及选区恢复全程绑定 `documentId`，切文档后自动切回源文档，源文档关闭则安全中止；修复删除变体后切换剩余变体未传 `documentId` 的遗漏。
+- **修复任务并发与取消竞态**：`runGeneration` 增加同步抢占锁与递增 `runId` 校验，彻底解决连点重复扣费及取消后立刻重开任务导致进度条和停止按钮丢失的问题。
+- **修复蒙版精准度与失败兜底**：
+  - `featherRadius === 0` 时严格零膨胀、零羽化，不再强制添加 4px 组蒙版羽化。
+  - 使用生成前捕获的 `maskGrayOriginal` 写入蒙版，生成期间修改选区不影响最终遮罩；若原生组蒙版写入失败，自动删除空黑蒙版并回退像素 Alpha 烘焙。
+  - 持久化 `hasGroupMask` 状态，无原生蒙版时追加新变体依然保留精准 Alpha 遮罩。
+- **支持 JPEG 结果解码**：引入 `jpeg-js` 统一解码 PNG / JPEG 字节，并在隐藏原有变体前先预解码校验全部结果。
+- **一键识别模型与配置同步优化**：
+  - 修复设置页识别本机 `sdxl-inpaint` 等模型后未同步更新输入框 ref 导致仍保存旧模型的问题。
+  - 仅在通过非回环远程地址同步时保护远程地址不被 `127.0.0.1` 覆盖；手动导入本机配置文件允许切回 `127.0.0.1`。
+- **引擎调用与桌面端修复**：
+  - OpenAI / LocalGen Studio 支持发送多参考图（`image[]` / `reference_images`）及透传 `strength`、`seed`、`negative_prompt`。
+  - ComfyUI 监听 WS `execution_error` 与 `/history` 错误状态，失败立即报错不再傻等 5 分钟超时；无选区全图编辑自动去除 `ps_mask.png`。
+  - Windows `--headless` 模式自动加载已保存的 `PluginProfileStore` 配置。
+  - macOS 安装器对齐 Windows 安全策略，读取 `PS.json` 兼容 UTF-8 BOM，解析失败绝不清空已有插件记录。
+  - 明确区分 `FLUX.1-Schnell` 为纯文生图模型，局部修图拦截并引导切换 RealVisXL / SDXL / LaMa。
+- **验证状态**：TS 类型检查通过，PS 插件 Vitest **32/32**、macOS Swift Test **8/8**、Windows pytest **29/29**（合计 **69/69** 全部通过）。
 
-### 3. 打包为可分发 `.ccx` 安装包
+### v1.1.0（2026-12-09）— API 配置中心、mflux 兼容与连创修复
+- **双端集成「API 配置与导出中心」**：在 macOS / Windows 桌面端新增图形化云端 API 配置管理、连通性测试与模型拉取，支持 PS 插件「从 App 一键同步」、导出 `.json` 与剪贴板配置码。
+- **安全加固**：限制 `/v1/ps-plugin/config` 仅允许本机回环直连（拒绝隧道及 `X-Forwarded-For` 等代理请求）；关闭「包含 API Key」导出时自动脱敏 `Authorization`、`x-api-key` 等敏感自定义请求头。
+- **修复连续二次创建报错与通道滞留**：读写前后及蒙版创建后强制切回 `RGB` 复合通道，防止焦点滞留在「图层蒙版/8」导致二次建组/写像素报错或图层组套娃；支持 `+` 追加变体自动从组蒙版恢复选区。
+- **Apple MLX 兼容适配**：兼容 `mflux 0.2.x` (`ModelConfig.FLUX1_SCHNELL` + `Config`) 与新版 `from_name` 调用签名。
 
-```bash
-npm run package:ccx
-```
-
-会在项目根目录生成 `ps-ai-generative-fill.ccx`，双击即可通过 Creative Cloud 安装到 Photoshop。
-
-## 本地引擎启动提示
-
-- **ComfyUI**：默认监听 `http://127.0.0.1:8188`，确保已安装对应的 Inpaint Checkpoint（如 `flux1-fill-dev.safetensors` 或导入自己的 Workflow JSON）。
-- **SD WebUI / Forge**：启动时请加上 `--api` 参数（默认监听 `http://127.0.0.1:7860`）。
-
-## 开发与测试命令
-
-```bash
-npm run typecheck   # TypeScript 类型检查
-npm run test        # 运行 Vitest 单元测试
-npm run dev         # 监听源码变更自动重新构建 dist/
-```
+### v1.0.0（2026-12-09）— 双平台首发上线
+- 完成 Photoshop UXP 插件核心架构、4 种修图模式、上下文裁剪与多变体无损图层组。
+- 发布 macOS 原生 `LocalGen Studio.app`（Metal MPS + 统一内存监控）与 Windows `LocalGenStudio.exe`（Go 原生无黑框启动器 + PySide6 + RTX CUDA/CPU 自适应 + 中文路径 LaMa 修复 + 多变体独立随机种子）。
+- 提供一键双平台发行打包脚本 `scripts/package-release-apps.sh` 与 Google Colab 隧道方案。
