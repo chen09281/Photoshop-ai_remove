@@ -38,7 +38,7 @@
 ---
 
 ## 独立 Linux GPU 服务器部署（可选）
-如果您有 AutoDL、Vast.ai 或自有带卡服务器，也可以直接把 [server_openai_inpaint.py](file:///Users/threepoint/Desktop/ps/colab/server_openai_inpaint.py) 传到服务器运行：
+如果您有 AutoDL、Vast.ai 或自有带卡服务器，也可以直接把 [server_openai_inpaint.py](./server_openai_inpaint.py) 传到服务器运行：
 ```bash
 pip install fastapi uvicorn python-multipart diffusers transformers accelerate pillow numpy torch
 MODEL_PRESET=sdxl-inpaint API_KEY=sk-my-secret python server_openai_inpaint.py

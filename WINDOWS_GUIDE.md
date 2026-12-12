@@ -22,11 +22,11 @@
 3. **完全退出并重新启动 Photoshop**，在顶部菜单打开：**`增效工具 -> AI 创成式生成`**。
 
 ### 方式 B：双击脚本安装（无需打开桌面应用）
-1. 打开文件夹 [scripts/](file:///Users/threepoint/Desktop/ps/scripts/install-ps-plugin-windows.bat)，双击运行 **`install-ps-plugin-windows.bat`**。
+1. 打开文件夹 `scripts/`，双击运行 **[install-ps-plugin-windows.bat](./scripts/install-ps-plugin-windows.bat)**。
 2. 等待提示“安装完成！”，重启 Photoshop 即可。
 
 ### 方式 C：使用 `.ccx` 安装包
-直接双击项目根目录的 [ps-ai-generative-fill.ccx](file:///Users/threepoint/Desktop/ps/ps-ai-generative-fill.ccx)，通过 Adobe Creative Cloud 桌面端完成安装。
+直接双击项目根目录的 `ps-ai-generative-fill.ccx`，通过 Adobe Creative Cloud 桌面端完成安装。
 
 ---
 
@@ -36,7 +36,7 @@
 如果你想在 **Windows 本机免费无限次修图**，请按下面步骤操作：
 
 ### 1. 直接双击开启（零环境也可立刻显示深色图形界面，无需 Build）
-1. 进入 [win-app/](file:///Users/threepoint/Desktop/ps/win-app/LocalGenStudio.exe) 目录，直接双击 **`LocalGenStudio.exe`**（原生 64 位 Windows GUI 无黑框程序，约 1.8 MB，可右键「创建快捷方式」放到桌面）。
+1. 进入 `win-app/` 目录，直接双击 **`LocalGenStudio.exe`**（原生 64 位 Windows GUI 无黑框程序，约 1.8 MB，可右键「创建快捷方式」放到桌面）。
    > ⚠️ 请保持 `LocalGenStudio.exe` 留在 `win-app` 文件夹内，不要单独剪切移动。
 2. **新用户零环境体验（无黑框、双击即出画面）**：
    - 即使全新电脑上连 Python 都没有，双击 `LocalGenStudio.exe` 也会在 **0.05 秒内直接弹出深色图形引导界面**；
@@ -93,11 +93,11 @@
 
 ### 方式 1：在 Windows 本机打包
 1. 先运行一次 `win-app\start-windows.bat` 完成虚拟环境初始化。
-2. 双击运行 [build-windows-exe.bat](file:///Users/threepoint/Desktop/ps/win-app/build-windows-exe.bat)。
+2. 双击运行 [build-windows-exe.bat](./win-app/build-windows-exe.bat)。
 3. 打包完成后，直接运行 `win-app\dist\LocalGenStudio\LocalGenStudio.exe` 即可。
 
 ### 方式 2：通过 GitHub Actions 云端自动打包
-仓库已内置工作流 [.github/workflows/build-windows.yml](file:///Users/threepoint/Desktop/ps/.github/workflows/build-windows.yml)，将代码推送到 GitHub 后，可在仓库的 **Actions** 页面直接下载云端构建好的 `LocalGenStudio-Windows` 成品包。
+仓库已内置工作流 [.github/workflows/build-windows.yml](./.github/workflows/build-windows.yml)，将代码推送到 GitHub 后，可在仓库的 **Actions** 页面直接下载云端构建好的 `LocalGenStudio-Windows` 成品包。
 
 ---
 

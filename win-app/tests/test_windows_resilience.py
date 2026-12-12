@@ -116,10 +116,10 @@ def test_pyinstaller_spec_syntax_and_lightweight_fast_build():
 
 
 def test_torch_jit_load_from_unicode_chinese_path(tmp_path: Path):
-    """验证含中文目录（模拟 C:\\Users\\一周目\\...）下通过文件对象加载 TorchScript 权重"""
+    """验证含中文目录（模拟 C:\\Users\\测试用户\\...）下通过文件对象加载 TorchScript 权重"""
     import torch
 
-    cn_dir = tmp_path / "一周目" / ".cache" / "checkpoints"
+    cn_dir = tmp_path / "测试用户" / ".cache" / "checkpoints"
     cn_dir.mkdir(parents=True)
     pt_file = cn_dir / "tiny_model.pt"
 

@@ -17,7 +17,7 @@
 ## 快速使用
 
 1. 直接双击运行已打包好的应用：
-   `/Users/threepoint/Desktop/ps/mac-app/LocalGenStudio.app`
+   `mac-app/LocalGenStudio.app`
    （也可复制到 `/Applications/` 文件夹长期使用）
 2. 首次使用点击主界面顶部的 **「一键初始化引擎」**（自动使用本机 `uv` + Python 3.12 在 `~/Library/Application Support/LocalGenStudio/venv` 创建独立隔离环境，不污染系统）。
 3. 在 **Photoshop 2026 插件 → 设置 → Image2 / OpenAI Images 兼容** 中填入：
@@ -28,7 +28,7 @@
 ## 开发与重新打包
 
 ```bash
-cd /Users/threepoint/Desktop/ps/mac-app
+cd mac-app
 swift test                 # 运行全部 Swift 单元测试
 ./scripts/build_app.sh     # 编译 Release 二进制并重新打包 LocalGenStudio.app
 ```

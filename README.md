@@ -70,8 +70,8 @@
 ## 四、快速安装与使用
 
 ### 方式一：直接使用双平台成品包（推荐）
-- **macOS**：打开 [App/macOS/LocalGenStudio.app](file:///Users/threepoint/Desktop/ps/App/macOS/LocalGenStudio.app)（或挂载 `.dmg`）→ 点击「控制台与 API」里的 **「一键安装到 Photoshop」** → 首次使用在「模型库」补全本地运行环境 → `Cmd + Q` 重启 Photoshop 即可在 `增效工具 -> AI 修图 · 创成式生成` 打开面板。
-- **Windows**：解压 [App/Windows/LocalGenStudio-Windows-Portable.zip](file:///Users/threepoint/Desktop/ps/App/Windows/LocalGenStudio-Windows-Portable.zip) → 双击 `LocalGenStudio.exe` → 在「控制台与 API」点击 **「一键安装到 Photoshop」** → 重启 Photoshop（详细说明见 [WINDOWS_GUIDE.md](file:///Users/threepoint/Desktop/ps/WINDOWS_GUIDE.md)）。
+- **macOS**：打开 `App/macOS/LocalGenStudio.app`（或挂载 `.dmg`）→ 点击「控制台与 API」里的 **「一键安装到 Photoshop」** → 首次使用在「模型库」补全本地运行环境 → `Cmd + Q` 重启 Photoshop 即可在 `增效工具 -> AI 修图 · 创成式生成` 打开面板。
+- **Windows**：解压 `App/Windows/LocalGenStudio-Windows-Portable.zip` → 双击 `LocalGenStudio.exe` → 在「控制台与 API」点击 **「一键安装到 Photoshop」** → 重启 Photoshop（详细说明见 [WINDOWS_GUIDE.md](./WINDOWS_GUIDE.md)）。
 
 ### 方式二：源码构建与调试
 ```bash
